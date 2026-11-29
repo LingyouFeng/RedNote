@@ -114,4 +114,49 @@ public class FindProductDetailRspVO {
      * SKU 列表
      */
     private List<ProductSkuRspVO> skus;
+
+    /**
+     * 商家店铺 ID
+     */
+    private Long storeId;
+
+    /**
+     * 商家店铺名称
+     */
+    private String storeName;
+
+    /**
+     * 商家店铺 logo
+     */
+    private String storeLogo;
+
+    /**
+     * 商家店铺简介
+     */
+    private String storeDesc;
+
+    /**
+     * 商家店铺类型：1 个人店，2 企业店，3 旗舰店
+     */
+    private Integer storeType;
+
+    /**
+     * 商家粉丝数
+     */
+    private Integer storeFansCount;
+
+    /**
+     * 商家在售商品数
+     */
+    private Integer storeProductCount;
+
+    /**
+     * 商家店铺评分
+     */
+    private BigDecimal storeRating;
+
+    /**
+     * 商家发货地
+     */
+    private String storeLocation;
 }

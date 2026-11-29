@@ -31,4 +31,12 @@ public interface ProductSkuDOMapper {
      * @return 每个 SPU 的最低价、最高价
      */
     List<ProductSpuPriceDO> selectPriceRangeBySpuIds(@Param("spuIds") List<Long> spuIds);
+
+    /**
+     * 根据 SKU ID 集合批量查询 SKU（不按状态过滤，购物车需要识别失效商品）
+     *
+     * @param skuIds SKU ID 集合
+     * @return SKU 列表
+     */
+    List<ProductSkuDO> selectBySkuIds(@Param("skuIds") List<Long> skuIds);
 }

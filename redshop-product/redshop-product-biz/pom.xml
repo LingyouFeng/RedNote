@@ -24,6 +24,18 @@
             <artifactId>rednote-context</artifactId>
         </dependency>
 
+        <!-- 商品服务 RPC 层（自身对外接口定义） -->
+        <dependency>
+            <groupId>com.rednote</groupId>
+            <artifactId>redshop-product-api</artifactId>
+        </dependency>
+
+        <!-- 商家店铺服务 RPC 层（商品详情/列表需要商家信息） -->
+        <dependency>
+            <groupId>com.rednote</groupId>
+            <artifactId>redshop-store-api</artifactId>
+        </dependency>
+
         <dependency>
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>

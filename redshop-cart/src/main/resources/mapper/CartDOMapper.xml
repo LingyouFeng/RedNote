@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.redshop.cart.domain.mapper.CartDOMapper">
+
+    <resultMap id="BaseResultMap" type="com.redshop.cart.domain.dataobject.CartDO">
+        <id column="id" jdbcType="BIGINT" property="id"/>
+        <result column="user_id" jdbcType="BIGINT" property="userId"/>
+        <result column="store_id" jdbcType="BIGINT" property="storeId"/>
+        <result column="spu_id" jdbcType="BIGINT" property="spuId"/>
+        <result column="sku_id" jdbcType="BIGINT" property="skuId"/>
+        <result column="quantity" jdbcType="INTEGER" property="quantity"/>
+        <result column="is_deleted" jdbcType="TINYINT" property="isDeleted"/>
+        <result column="create_time" jdbcType="TIMESTAMP" property="createTime"/>
+        <result column="update_time" jdbcType="TIMESTAMP" property="updateTime"/>
+    </resultMap>
+
+    <sql id="Base_Column_List">
+        id
+        , user_id, store_id, spu_id, sku_id, quantity, is_deleted, create_time, update_time
+    </sql>
+
+    <select id="selectByUserId" resultMap="BaseResultMap">
+        select
+        <include refid="Base_Column_List"/>
+        from `cart`
+        where user_id = #{userId,jdbcType=BIGINT}
+          and is_deleted = 0
+        order by store_id asc, id asc
+    </select>
+
+    <!--
+        异步落库：消息里带的是「操作后的最终数量」，直接覆盖，不做累加。
+        命中已有行时不再更新 store_id / spu_id，所以只改数量时可以不传这两个字段。
+    -->
+    <insert id="upsertQuantity">
+        insert into `cart` (user_id, store_id, spu_id, sku_id, quantity, is_deleted, create_time, update_time)
+        values (#{userId,jdbcType=BIGINT}, #{storeId,jdbcType=BIGINT}, #{spuId,jdbcType=BIGINT},
+                #{skuId,jdbcType=BIGINT}, #{quantity,jdbcType=INTEGER}, 0, now(), now())
+        on duplicate key update
+            quantity    = #{quantity,jdbcType=INTEGER},
+            is_deleted  = 0,
+            update_time = now()
+    </insert>
+
+    <update id="updateQuantity">
+        update `cart`
+        set quantity    = #{quantity,jdbcType=INTEGER},
+            update_time = now()
+        where user_id = #{userId,jdbcType=BIGINT}
+          and sku_id = #{skuId,jdbcType=BIGINT}
+          and is_deleted = 0
+    </update>
+
+    <update id="deleteByUserIdAndSkuIds">
+        update `cart`
+        set is_deleted = 1,
+            update_time = now()
+        where user_id = #{userId,jdbcType=BIGINT}
+          and is_deleted = 0
+          and sku_id in
+        <foreach collection="skuIds" item="skuId" open="(" separator="," close=")">
+            #{skuId}
+        </foreach>
+    </update>
+
+    <update id="deleteAllByUserId">
+        update `cart`
+        set is_deleted = 1,
+            update_time = now()
+        where user_id = #{userId,jdbcType=BIGINT}
+          and is_deleted = 0
+    </update>
+
+    <select id="sumQuantityByUserId" resultType="int">
+        select coalesce(sum(quantity), 0)
+        from `cart`
+        where user_id = #{userId,jdbcType=BIGINT}
+          and is_deleted = 0
+    </select>
+</mapper>

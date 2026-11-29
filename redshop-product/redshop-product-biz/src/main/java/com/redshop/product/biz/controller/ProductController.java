@@ -2,6 +2,10 @@ package com.redshop.product.biz.controller;
 
 import com.rednote.common.response.PageResult;
 import com.rednote.common.response.Result;
+import com.redshop.product.api.dto.req.FindCartSkuListReqDTO;
+import com.redshop.product.api.dto.req.FindStoreProductPageListReqDTO;
+import com.redshop.product.api.dto.resp.CartSkuRspDTO;
+import com.redshop.product.api.dto.resp.FindStoreProductPageRspDTO;
 import com.redshop.product.biz.model.vo.FindProductDetailReqVO;
 import com.redshop.product.biz.model.vo.FindProductDetailRspVO;
 import com.redshop.product.biz.model.vo.FindProductPageListReqVO;
@@ -12,6 +16,8 @@ import jakarta.annotation.Resource;
 import jakarta.validation.Valid;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
 
 /**
  * 商品控制器类
@@ -60,5 +66,21 @@ public class ProductController {
     @GetMapping(value = "/detail")
     public Result<FindProductDetailRspVO> findProductDetail(@Valid FindProductDetailReqVO reqVO) {
         return productService.findProductDetail(reqVO);
+    }
+
+    /**
+     * 分页查询某个商家店铺下的商品（供商家服务 RPC 调用）
+     */
+    @PostMapping(value = "/store/product/list")
+    public Result<FindStoreProductPageRspDTO> findStoreProductList(@RequestBody @Valid FindStoreProductPageListReqDTO reqDTO) {
+        return productService.findStoreProductList(reqDTO);
+    }
+
+    /**
+     * 根据 SKU ID 集合批量查询商品信息（供购物车服务 RPC 调用）
+     */
+    @PostMapping(value = "/cart/sku/list")
+    public Result<List<CartSkuRspDTO>> findCartSkuList(@RequestBody FindCartSkuListReqDTO reqDTO) {
+        return productService.findCartSkuList(reqDTO);
     }
 }

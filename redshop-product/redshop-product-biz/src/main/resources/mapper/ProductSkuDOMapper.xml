@@ -46,4 +46,15 @@
         </foreach>
         group by spu_id
     </select>
+
+    <!-- 购物车：按 SKU ID 批量查询，不做状态/删除过滤，由调用方判断失效 -->
+    <select id="selectBySkuIds" resultMap="BaseResultMap">
+        select
+        <include refid="Base_Column_List"/>
+        from product_sku
+        where id in
+        <foreach collection="skuIds" item="skuId" open="(" separator="," close=")">
+            #{skuId}
+        </foreach>
+    </select>
 </mapper>

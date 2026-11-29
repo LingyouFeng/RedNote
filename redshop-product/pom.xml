@@ -13,6 +13,7 @@
 
     <!-- 子模块管理 -->
     <modules>
+        <module>redshop-product-api</module>
         <module>redshop-product-biz</module>
     </modules>
 

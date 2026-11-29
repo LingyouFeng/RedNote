@@ -42,4 +42,12 @@ public interface ProductAttributeDOMapper {
      * @return 商品参数
      */
     List<ProductParamDO> selectParamsBySpuId(@Param("spuId") Long spuId);
+
+    /**
+     * 根据 SKU ID 集合批量查询 SKU 的规格组合（购物车展示规格文案）
+     *
+     * @param skuIds SKU ID 集合
+     * @return SKU 规格组合
+     */
+    List<ProductSkuSpecDO> selectSkuSpecsBySkuIds(@Param("skuIds") List<Long> skuIds);
 }

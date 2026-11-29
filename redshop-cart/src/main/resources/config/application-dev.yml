@@ -53,7 +53,7 @@ spring:
 logging:
   level:
     root: INFO
-    com.redshop.product.biz: DEBUG
+    com.redshop.cart: DEBUG
 # jasypt 配置加密
 jasypt:
   encryptor:

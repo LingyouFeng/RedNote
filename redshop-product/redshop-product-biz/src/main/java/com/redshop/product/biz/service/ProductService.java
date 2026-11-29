@@ -2,11 +2,17 @@ package com.redshop.product.biz.service;
 
 import com.rednote.common.response.PageResult;
 import com.rednote.common.response.Result;
+import com.redshop.product.api.dto.req.FindCartSkuListReqDTO;
+import com.redshop.product.api.dto.req.FindStoreProductPageListReqDTO;
+import com.redshop.product.api.dto.resp.CartSkuRspDTO;
+import com.redshop.product.api.dto.resp.FindStoreProductPageRspDTO;
 import com.redshop.product.biz.model.vo.FindProductDetailReqVO;
 import com.redshop.product.biz.model.vo.FindProductDetailRspVO;
 import com.redshop.product.biz.model.vo.FindProductPageListReqVO;
 import com.redshop.product.biz.model.vo.FindProductPageListRspVO;
 import com.redshop.product.biz.model.vo.UpdateProductCategoryReqVO;
+
+import java.util.List;
 
 /**
  *
@@ -36,6 +42,22 @@ public interface ProductService {
      * @return 商品详情
      */
     Result<FindProductDetailRspVO> findProductDetail(FindProductDetailReqVO reqVO);
+
+    /**
+     * 分页查询某个商家店铺下的商品（供商家服务 RPC 调用）
+     *
+     * @param reqDTO 店铺 ID + 分页参数
+     * @return 商品分页数据
+     */
+    Result<FindStoreProductPageRspDTO> findStoreProductList(FindStoreProductPageListReqDTO reqDTO);
+
+    /**
+     * 根据 SKU ID 集合批量查询商品信息（供购物车服务 RPC 调用）
+     *
+     * @param reqDTO SKU ID 集合
+     * @return 商品信息集合
+     */
+    Result<List<CartSkuRspDTO>> findCartSkuList(FindCartSkuListReqDTO reqDTO);
 
     /**
      * 从 Redis 重新加载商品分类并刷新本实例 L1（供 MQ 广播消费调用）

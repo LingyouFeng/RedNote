@@ -24,6 +24,18 @@
             <artifactId>rednote-context</artifactId>
         </dependency>
 
+        <!-- 商品服务 RPC 层（购物车需要商品/SKU 信息） -->
+        <dependency>
+            <groupId>com.rednote</groupId>
+            <artifactId>redshop-product-api</artifactId>
+        </dependency>
+
+        <!-- 商家店铺服务 RPC 层（购物车按店铺分组） -->
+        <dependency>
+            <groupId>com.rednote</groupId>
+            <artifactId>redshop-store-api</artifactId>
+        </dependency>
+
         <dependency>
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>

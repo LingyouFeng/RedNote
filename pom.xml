@@ -27,6 +27,7 @@
         <module>rednote-comment</module>
         <module>redshop-cart</module>
         <module>redshop-product</module>
+        <module>redshop-store</module>
     </modules>
 
     <properties>
@@ -134,6 +135,18 @@
             <dependency>
                 <groupId>com.rednote</groupId>
                 <artifactId>rednote-search-api</artifactId>
+                <version>${revision}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>com.rednote</groupId>
+                <artifactId>redshop-product-api</artifactId>
+                <version>${revision}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>com.rednote</groupId>
+                <artifactId>redshop-store-api</artifactId>
                 <version>${revision}</version>
             </dependency>
 

@@ -36,7 +36,7 @@ public class AddUserId2HeaderFilter implements GlobalFilter {
             userId = StpUtil.getLoginIdAsLong();
         } catch (Exception e) {
             // 若没有登录，则直接放行
-            log.error("获取当前登录用户ID失败！", e);
+            log.error("获取当前登录用户ID失败！");
             return chain.filter(exchange);
         }
 

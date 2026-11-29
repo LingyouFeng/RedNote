@@ -8,6 +8,11 @@ import com.github.benmanes.caffeine.cache.LoadingCache;
 import com.rednote.common.exception.BusinessException;
 import com.rednote.common.response.PageResult;
 import com.rednote.common.response.Result;
+import com.redshop.product.api.dto.req.FindCartSkuListReqDTO;
+import com.redshop.product.api.dto.req.FindStoreProductPageListReqDTO;
+import com.redshop.product.api.dto.resp.CartSkuRspDTO;
+import com.redshop.product.api.dto.resp.FindStoreProductItemRspDTO;
+import com.redshop.product.api.dto.resp.FindStoreProductPageRspDTO;
 import com.redshop.product.biz.constant.MQConstants;
 import com.redshop.product.biz.constant.RedisKeyConstants;
 import com.redshop.product.biz.domain.dataobject.ProductBrandDO;
@@ -38,7 +43,9 @@ import com.redshop.product.biz.model.vo.ProductSkuSpecRspVO;
 import com.redshop.product.biz.model.vo.ProductSpecRspVO;
 import com.redshop.product.biz.model.vo.ProductSpecValueRspVO;
 import com.redshop.product.biz.model.vo.UpdateProductCategoryReqVO;
+import com.redshop.product.biz.rpc.StoreRpcService;
 import com.redshop.product.biz.service.ProductService;
+import com.redshop.store.api.dto.resp.FindStoreRspDTO;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -86,6 +93,8 @@ public class ProductServiceImpl implements ProductService {
     private ProductBrandDOMapper brandDOMapper;
     @Resource
     private ProductAttributeDOMapper attributeDOMapper;
+    @Resource
+    private StoreRpcService storeRpcService;
 
     /**
      * 商品推荐列表每页展示的数据量
@@ -397,10 +406,21 @@ public class ProductServiceImpl implements ProductService {
                 : brandDOMapper.selectByIds(brandIds).stream()
                 .collect(Collectors.toMap(ProductBrandDO::getId, brandDO -> brandDO));
 
+        // RPC: 批量查询商家店铺信息（列表卡片只需要店铺名和 logo）
+        List<Long> storeIds = spuDOS.stream()
+                .map(ProductSpuDO::getStoreId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .collect(Collectors.toList());
+        Map<Long, FindStoreRspDTO> storeIdAndStoreMap = CollUtil.isEmpty(storeIds) ? Collections.emptyMap()
+                : storeRpcService.findByIds(storeIds).stream()
+                .collect(Collectors.toMap(FindStoreRspDTO::getId, storeDTO -> storeDTO));
+
         List<FindProductPageListRspVO> productRspVOS = new ArrayList<>(spuDOS.size());
         for (ProductSpuDO spuDO : spuDOS) {
             ProductSpuPriceDO priceDO = spuIdAndPriceMap.get(spuDO.getId());
             ProductBrandDO brandDO = Objects.isNull(spuDO.getBrandId()) ? null : brandIdAndDOMap.get(spuDO.getBrandId());
+            FindStoreRspDTO storeDTO = Objects.isNull(spuDO.getStoreId()) ? null : storeIdAndStoreMap.get(spuDO.getStoreId());
 
             productRspVOS.add(FindProductPageListRspVO.builder()
                     .spuId(spuDO.getId())
@@ -409,6 +429,9 @@ public class ProductServiceImpl implements ProductService {
                     .price(Objects.nonNull(priceDO) ? priceDO.getMinPrice() : null)
                     .maxPrice(Objects.nonNull(priceDO) ? priceDO.getMaxPrice() : null)
                     .brandName(Objects.nonNull(brandDO) ? brandDO.getBrandName() : null)
+                    .storeId(Objects.nonNull(storeDTO) ? storeDTO.getId() : spuDO.getStoreId())
+                    .storeName(Objects.nonNull(storeDTO) ? storeDTO.getStoreName() : null)
+                    .storeLogo(Objects.nonNull(storeDTO) ? storeDTO.getStoreLogo() : null)
                     .build());
         }
 
@@ -469,6 +492,8 @@ public class ProductServiceImpl implements ProductService {
         // 4. 品牌、分类
         ProductBrandDO brandDO = Objects.isNull(spuDO.getBrandId()) ? null : brandDOMapper.selectByPrimaryKey(spuDO.getBrandId());
         ProductCategoryDO categoryDO = categoryDOMapper.selectByPrimaryKey(spuDO.getCategoryId());
+        // RPC: 商家店铺信息（详情页展示完整店铺信息）
+        FindStoreRspDTO storeDTO = storeRpcService.findById(spuDO.getStoreId());
 
         FindProductDetailRspVO detailRspVO = FindProductDetailRspVO.builder()
                 .spuId(spuDO.getId())
@@ -490,9 +515,133 @@ public class ProductServiceImpl implements ProductService {
                 .specs(specs)
                 .params(params)
                 .skus(skuRspVOS)
+                .storeId(Objects.nonNull(storeDTO) ? storeDTO.getId() : spuDO.getStoreId())
+                .storeName(Objects.nonNull(storeDTO) ? storeDTO.getStoreName() : null)
+                .storeLogo(Objects.nonNull(storeDTO) ? storeDTO.getStoreLogo() : null)
+                .storeDesc(Objects.nonNull(storeDTO) ? storeDTO.getStoreDesc() : null)
+                .storeType(Objects.nonNull(storeDTO) ? storeDTO.getStoreType() : null)
+                .storeFansCount(Objects.nonNull(storeDTO) ? storeDTO.getFansCount() : null)
+                .storeProductCount(Objects.nonNull(storeDTO) ? storeDTO.getProductCount() : null)
+                .storeRating(Objects.nonNull(storeDTO) ? storeDTO.getRating() : null)
+                .storeLocation(Objects.nonNull(storeDTO) ? storeDTO.getLocation() : null)
                 .build();
 
         return Result.success(detailRspVO);
+    }
+
+    /**
+     * 接口：分页查询某个商家店铺下的商品（供商家服务 RPC 调用）
+     */
+    @Override
+    public Result<FindStoreProductPageRspDTO> findStoreProductList(FindStoreProductPageListReqDTO reqDTO) {
+        Long storeId = reqDTO.getStoreId();
+        int pageNo = Objects.isNull(reqDTO.getPageNo()) || reqDTO.getPageNo() < 1 ? 1 : reqDTO.getPageNo();
+        int pageSize = Objects.isNull(reqDTO.getPageSize()) || reqDTO.getPageSize() < 1
+                ? (int) PRODUCT_PAGE_SIZE : reqDTO.getPageSize();
+
+        int totalCount = spuDOMapper.selectTotalCountByStoreId(storeId);
+        if (totalCount == 0) {
+            return Result.success(buildStoreProductPage(pageNo, pageSize, 0, Collections.emptyList()));
+        }
+
+        long offset = PageResult.getOffset(pageNo, pageSize);
+        List<ProductSpuDO> spuDOS = spuDOMapper.selectPageListByStoreId(storeId, offset, pageSize);
+        if (CollUtil.isEmpty(spuDOS)) {
+            // 页码超出总页数：返回空列表，但总数依然是真实值
+            return Result.success(buildStoreProductPage(pageNo, pageSize, totalCount, Collections.emptyList()));
+        }
+
+        List<Long> spuIds = spuDOS.stream().map(ProductSpuDO::getId).collect(Collectors.toList());
+        Map<Long, ProductSpuPriceDO> spuIdAndPriceMap = skuDOMapper.selectPriceRangeBySpuIds(spuIds).stream()
+                .collect(Collectors.toMap(ProductSpuPriceDO::getSpuId, priceDO -> priceDO));
+
+        List<FindStoreProductItemRspDTO> items = new ArrayList<>(spuDOS.size());
+        for (ProductSpuDO spuDO : spuDOS) {
+            ProductSpuPriceDO priceDO = spuIdAndPriceMap.get(spuDO.getId());
+            items.add(FindStoreProductItemRspDTO.builder()
+                    .spuId(spuDO.getId())
+                    .title(spuDO.getTitle())
+                    .mainImage(spuDO.getMainImage())
+                    .price(Objects.nonNull(priceDO) ? priceDO.getMinPrice() : null)
+                    .maxPrice(Objects.nonNull(priceDO) ? priceDO.getMaxPrice() : null)
+                    .build());
+        }
+
+        return Result.success(buildStoreProductPage(pageNo, pageSize, totalCount, items));
+    }
+
+    private FindStoreProductPageRspDTO buildStoreProductPage(int pageNo, int pageSize, long totalCount,
+                                                              List<FindStoreProductItemRspDTO> list) {
+        return FindStoreProductPageRspDTO.builder()
+                .pageNo(pageNo)
+                .pageSize(pageSize)
+                .totalCount(totalCount)
+                .totalPage(PageResult.getTotalPage(totalCount, pageSize))
+                .list(list)
+                .build();
+    }
+
+    /**
+     * 接口：根据 SKU ID 集合批量查询商品信息（供购物车服务 RPC 调用）
+     * <p>
+     * 不按状态/删除过滤，由购物车自行判断是否失效。
+     */
+    @Override
+    public Result<List<CartSkuRspDTO>> findCartSkuList(FindCartSkuListReqDTO reqDTO) {
+        if (Objects.isNull(reqDTO) || CollUtil.isEmpty(reqDTO.getSkuIds())) {
+            return Result.success(Collections.emptyList());
+        }
+
+        List<Long> skuIds = reqDTO.getSkuIds().stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .collect(Collectors.toList());
+        if (CollUtil.isEmpty(skuIds)) {
+            return Result.success(Collections.emptyList());
+        }
+
+        List<ProductSkuDO> skuDOS = skuDOMapper.selectBySkuIds(skuIds);
+        if (CollUtil.isEmpty(skuDOS)) {
+            return Result.success(Collections.emptyList());
+        }
+
+        List<Long> spuIds = skuDOS.stream()
+                .map(ProductSkuDO::getSpuId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .collect(Collectors.toList());
+        Map<Long, ProductSpuDO> spuIdAndDOMap = CollUtil.isEmpty(spuIds) ? Collections.emptyMap()
+                : spuDOMapper.selectByIds(spuIds).stream()
+                .collect(Collectors.toMap(ProductSpuDO::getId, spuDO -> spuDO));
+
+        Map<Long, List<ProductSkuSpecDO>> skuIdAndSpecsMap = attributeDOMapper.selectSkuSpecsBySkuIds(skuIds).stream()
+                .collect(Collectors.groupingBy(ProductSkuSpecDO::getSkuId));
+
+        List<CartSkuRspDTO> cartSkuRspDTOS = new ArrayList<>(skuDOS.size());
+        for (ProductSkuDO skuDO : skuDOS) {
+            ProductSpuDO spuDO = spuIdAndDOMap.get(skuDO.getSpuId());
+            String specText = skuIdAndSpecsMap.getOrDefault(skuDO.getId(), Collections.emptyList()).stream()
+                    .map(specDO -> specDO.getAttrName() + ":" + specDO.getAttrVal())
+                    .collect(Collectors.joining(" / "));
+
+            cartSkuRspDTOS.add(CartSkuRspDTO.builder()
+                    .skuId(skuDO.getId())
+                    .spuId(skuDO.getSpuId())
+                    .storeId(Objects.nonNull(spuDO) ? spuDO.getStoreId() : null)
+                    .skuCode(skuDO.getSkuCode())
+                    .skuImage(skuDO.getImage())
+                    .price(skuDO.getPrice())
+                    .skuStatus(skuDO.getStatus())
+                    .skuDeleted(skuDO.getIsDeleted())
+                    .spuTitle(Objects.nonNull(spuDO) ? spuDO.getTitle() : null)
+                    .mainImage(Objects.nonNull(spuDO) ? spuDO.getMainImage() : null)
+                    .spuStatus(Objects.nonNull(spuDO) ? spuDO.getStatus() : null)
+                    .spuDeleted(Objects.nonNull(spuDO) ? spuDO.getIsDeleted() : null)
+                    .specText(specText)
+                    .build());
+        }
+
+        return Result.success(cartSkuRspDTOS);
     }
 
     /**

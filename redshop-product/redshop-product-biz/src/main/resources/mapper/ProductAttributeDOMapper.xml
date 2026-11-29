@@ -74,4 +74,23 @@
           and g.`type` != 2
         order by g.id asc, a.sort asc, a.id asc
     </select>
+
+    <!-- 购物车：按 SKU ID 批量查询规格组合 -->
+    <select id="selectSkuSpecsBySkuIds" resultMap="SkuSpecResultMap">
+        select r.sku_id,
+               a.id as attr_id,
+               a.`name` as attr_name,
+               v.id as attr_val_id,
+               v.`value` as attr_val
+        from product_sku_attribute_rel r
+                 inner join product_attribute a on a.id = r.attr_id and a.is_deleted = 0
+                 inner join product_attribute_group g on g.id = a.group_id and g.is_deleted = 0
+                 inner join product_attribute_value v on v.id = r.attr_val_id and v.is_deleted = 0
+        where r.sku_id in
+        <foreach collection="skuIds" item="skuId" open="(" separator="," close=")">
+            #{skuId}
+        </foreach>
+          and g.`type` = 2
+        order by r.sku_id asc, a.sort asc, a.id asc
+    </select>
 </mapper>

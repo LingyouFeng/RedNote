@@ -48,4 +48,19 @@ public class FindProductPageListRspVO {
      * 品牌名称
      */
     private String brandName;
+
+    /**
+     * 商家店铺 ID
+     */
+    private Long storeId;
+
+    /**
+     * 商家店铺名称
+     */
+    private String storeName;
+
+    /**
+     * 商家店铺 logo
+     */
+    private String storeLogo;
 }
