@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.redshop.product.biz.domain.mapper.ProductSpuDOMapper">
+
+    <resultMap id="BaseResultMap" type="com.redshop.product.biz.domain.dataobject.ProductSpuDO">
+        <id column="id" jdbcType="BIGINT" property="id"/>
+        <result column="spu_code" jdbcType="VARCHAR" property="spuCode"/>
+        <result column="title" jdbcType="VARCHAR" property="title"/>
+        <result column="sub_title" jdbcType="VARCHAR" property="subTitle"/>
+        <result column="category_id" jdbcType="BIGINT" property="categoryId"/>
+        <result column="brand_id" jdbcType="BIGINT" property="brandId"/>
+        <result column="main_image" jdbcType="VARCHAR" property="mainImage"/>
+        <result column="carousel_images" jdbcType="VARCHAR" property="carouselImages"/>
+        <result column="detail_images" jdbcType="VARCHAR" property="detailImages"/>
+        <result column="status" jdbcType="TINYINT" property="status"/>
+        <result column="is_deleted" jdbcType="TINYINT" property="isDeleted"/>
+        <result column="create_time" jdbcType="TIMESTAMP" property="createTime"/>
+        <result column="update_time" jdbcType="TIMESTAMP" property="updateTime"/>
+    </resultMap>
+
+    <sql id="Base_Column_List">
+        id
+        , spu_code, title, sub_title, category_id, brand_id, main_image, carousel_images, detail_images,
+        `status`, is_deleted, create_time, update_time
+    </sql>
+
+    <select id="selectByPrimaryKey" parameterType="java.lang.Long" resultMap="BaseResultMap">
+        select
+        <include refid="Base_Column_List"/>
+        from product_spu
+        where id = #{id,jdbcType=BIGINT}
+    </select>
+
+    <!-- 推荐列表：只统计已上架商品（status = 2） -->
+    <select id="selectTotalCount" resultType="int">
+        select count(*)
+        from product_spu
+        where `status` = 2
+          and is_deleted = 0
+        <if test="categoryIds != null and categoryIds.size() > 0">
+            and category_id in
+            <foreach collection="categoryIds" item="categoryId" open="(" separator="," close=")">
+                #{categoryId}
+            </foreach>
+        </if>
+    </select>
+
+    <!-- 推荐列表：直接按主键升序从库中取数，不做推荐算法排序 -->
+    <select id="selectPageList" resultMap="BaseResultMap">
+        select
+        <include refid="Base_Column_List"/>
+        from product_spu
+        where `status` = 2
+        and is_deleted = 0
+        <if test="categoryIds != null and categoryIds.size() > 0">
+            and category_id in
+            <foreach collection="categoryIds" item="categoryId" open="(" separator="," close=")">
+                #{categoryId}
+            </foreach>
+        </if>
+        order by id asc
+        limit #{offset}, #{pageSize}
+    </select>
+</mapper>

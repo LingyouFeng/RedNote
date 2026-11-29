@@ -42,6 +42,10 @@ public class SaTokenConfigure {
                             .notMatch("/comment/comment/child/list") // 查询评论分页数据
                             .notMatch("/user/user/profile") // 查询评论分页数据
                             .notMatch("/search/search/note") // 笔记搜索
+                            .notMatch("/product/categories/top") // 商品-查询顶层分类
+                            .notMatch("/product/categories/children") // 商品-查询子级分类
+                            .notMatch("/product/recommend/list") // 商品-查询商品推荐列表
+                            .notMatch("/product/detail") // 商品-查询商品详情
                             .check(r -> StpUtil.checkLogin()) // 校验是否登录
                     ;
 

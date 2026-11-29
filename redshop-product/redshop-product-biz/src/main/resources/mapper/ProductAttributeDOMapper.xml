@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.redshop.product.biz.domain.mapper.ProductAttributeDOMapper">
+
+    <resultMap id="SpecResultMap" type="com.redshop.product.biz.domain.dataobject.ProductSpecDO">
+        <result column="attr_id" jdbcType="BIGINT" property="attrId"/>
+        <result column="attr_name" jdbcType="VARCHAR" property="attrName"/>
+        <result column="attr_val_id" jdbcType="BIGINT" property="attrValId"/>
+        <result column="attr_val" jdbcType="VARCHAR" property="attrVal"/>
+    </resultMap>
+
+    <resultMap id="SkuSpecResultMap" type="com.redshop.product.biz.domain.dataobject.ProductSkuSpecDO">
+        <result column="sku_id" jdbcType="BIGINT" property="skuId"/>
+        <result column="attr_id" jdbcType="BIGINT" property="attrId"/>
+        <result column="attr_name" jdbcType="VARCHAR" property="attrName"/>
+        <result column="attr_val_id" jdbcType="BIGINT" property="attrValId"/>
+        <result column="attr_val" jdbcType="VARCHAR" property="attrVal"/>
+    </resultMap>
+
+    <resultMap id="ParamResultMap" type="com.redshop.product.biz.domain.dataobject.ProductParamDO">
+        <result column="group_id" jdbcType="BIGINT" property="groupId"/>
+        <result column="group_name" jdbcType="VARCHAR" property="groupName"/>
+        <result column="attr_id" jdbcType="BIGINT" property="attrId"/>
+        <result column="attr_name" jdbcType="VARCHAR" property="attrName"/>
+        <result column="attr_val" jdbcType="VARCHAR" property="attrVal"/>
+    </resultMap>
+
+    <!-- 规格维度：属性组类别 type = 2（销售属性） -->
+    <select id="selectSpecsBySpuId" resultMap="SpecResultMap">
+        select a.id as attr_id,
+               a.`name` as attr_name,
+               v.id as attr_val_id,
+               v.`value` as attr_val
+        from product_spu_attribute_rel r
+                 inner join product_attribute a on a.id = r.attr_id and a.is_deleted = 0
+                 inner join product_attribute_group g on g.id = a.group_id and g.is_deleted = 0
+                 inner join product_attribute_value v on v.id = r.attr_val_id and v.is_deleted = 0
+        where r.spu_id = #{spuId,jdbcType=BIGINT}
+          and g.`type` = 2
+        order by a.sort asc, a.id asc, v.sort asc, v.id asc
+    </select>
+
+    <!-- 每个可售 SKU 的规格组合 -->
+    <select id="selectSkuSpecsBySpuId" resultMap="SkuSpecResultMap">
+        select r.sku_id,
+               a.id as attr_id,
+               a.`name` as attr_name,
+               v.id as attr_val_id,
+               v.`value` as attr_val
+        from product_sku sk
+                 inner join product_sku_attribute_rel r on r.sku_id = sk.id
+                 inner join product_attribute a on a.id = r.attr_id and a.is_deleted = 0
+                 inner join product_attribute_group g on g.id = a.group_id and g.is_deleted = 0
+                 inner join product_attribute_value v on v.id = r.attr_val_id and v.is_deleted = 0
+        where sk.spu_id = #{spuId,jdbcType=BIGINT}
+          and sk.is_deleted = 0
+          and sk.`status` in (2, 4)
+          and g.`type` = 2
+        order by r.sku_id asc, a.sort asc, a.id asc
+    </select>
+
+    <!-- 商品参数：除销售属性以外的属性组 -->
+    <select id="selectParamsBySpuId" resultMap="ParamResultMap">
+        select g.id as group_id,
+               g.`name` as group_name,
+               a.id as attr_id,
+               a.`name` as attr_name,
+               v.`value` as attr_val
+        from product_spu_attribute_rel r
+                 inner join product_attribute a on a.id = r.attr_id and a.is_deleted = 0
+                 inner join product_attribute_group g on g.id = a.group_id and g.is_deleted = 0
+                 inner join product_attribute_value v on v.id = r.attr_val_id and v.is_deleted = 0
+        where r.spu_id = #{spuId,jdbcType=BIGINT}
+          and g.`type` != 2
+        order by g.id asc, a.sort asc, a.id asc
+    </select>
+</mapper>

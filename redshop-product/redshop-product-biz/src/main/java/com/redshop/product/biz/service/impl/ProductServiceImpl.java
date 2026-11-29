@@ -1,18 +1,42 @@
 package com.redshop.product.biz.service.impl;
 
+import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.lang.Singleton;
 import com.alibaba.fastjson.JSON;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.github.benmanes.caffeine.cache.LoadingCache;
 import com.rednote.common.exception.BusinessException;
+import com.rednote.common.response.PageResult;
 import com.rednote.common.response.Result;
 import com.redshop.product.biz.constant.MQConstants;
 import com.redshop.product.biz.constant.RedisKeyConstants;
+import com.redshop.product.biz.domain.dataobject.ProductBrandDO;
 import com.redshop.product.biz.domain.dataobject.ProductCategoryDO;
+import com.redshop.product.biz.domain.dataobject.ProductParamDO;
+import com.redshop.product.biz.domain.dataobject.ProductSkuDO;
+import com.redshop.product.biz.domain.dataobject.ProductSkuSpecDO;
+import com.redshop.product.biz.domain.dataobject.ProductSpecDO;
+import com.redshop.product.biz.domain.dataobject.ProductSpuDO;
+import com.redshop.product.biz.domain.dataobject.ProductSpuPriceDO;
+import com.redshop.product.biz.domain.mapper.ProductAttributeDOMapper;
+import com.redshop.product.biz.domain.mapper.ProductBrandDOMapper;
 import com.redshop.product.biz.domain.mapper.ProductCategoryDOMapper;
+import com.redshop.product.biz.domain.mapper.ProductSkuDOMapper;
+import com.redshop.product.biz.domain.mapper.ProductSpuDOMapper;
 import com.redshop.product.biz.enums.ProductResultCodeEnum;
+import com.redshop.product.biz.enums.ProductStatusEnum;
 import com.redshop.product.biz.model.dto.UpdateProductCategoryMqDTO;
 import com.redshop.product.biz.model.vo.FindProductCategoryRspVO;
+import com.redshop.product.biz.model.vo.FindProductDetailReqVO;
+import com.redshop.product.biz.model.vo.FindProductDetailRspVO;
+import com.redshop.product.biz.model.vo.FindProductPageListReqVO;
+import com.redshop.product.biz.model.vo.FindProductPageListRspVO;
+import com.redshop.product.biz.model.vo.ProductParamGroupRspVO;
+import com.redshop.product.biz.model.vo.ProductParamRspVO;
+import com.redshop.product.biz.model.vo.ProductSkuRspVO;
+import com.redshop.product.biz.model.vo.ProductSkuSpecRspVO;
+import com.redshop.product.biz.model.vo.ProductSpecRspVO;
+import com.redshop.product.biz.model.vo.ProductSpecValueRspVO;
 import com.redshop.product.biz.model.vo.UpdateProductCategoryReqVO;
 import com.redshop.product.biz.service.ProductService;
 import jakarta.annotation.Resource;
@@ -31,6 +55,7 @@ import org.springframework.messaging.support.MessageBuilder;
 import org.springframework.scripting.support.ResourceScriptSource;
 import org.springframework.stereotype.Service;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -53,6 +78,24 @@ public class ProductServiceImpl implements ProductService {
     private RedissonClient redissonClient;
     @Resource
     private ProductCategoryDOMapper categoryDOMapper;
+    @Resource
+    private ProductSpuDOMapper spuDOMapper;
+    @Resource
+    private ProductSkuDOMapper skuDOMapper;
+    @Resource
+    private ProductBrandDOMapper brandDOMapper;
+    @Resource
+    private ProductAttributeDOMapper attributeDOMapper;
+
+    /**
+     * 商品推荐列表每页展示的数据量
+     */
+    private static final long PRODUCT_PAGE_SIZE = 10;
+
+    /**
+     * 商品分类路径的最大层级，避免异常数据导致死循环
+     */
+    private static final int MAX_CATEGORY_LEVEL = 3;
 
     /**
      * 商品分类信息本地缓存（L1）。
@@ -309,5 +352,257 @@ public class ProductServiceImpl implements ProductService {
         // 再删掉新数据里不存在的旧 key（分类几乎不会删，但保留正确性）
         cacheMap.keySet().removeIf(k -> !voGrouped.containsKey(k));
         log.info("本实例 L1 已刷新, size={}", voGrouped.size());
+    }
+
+    /**
+     * 接口：分页查询商品推荐列表
+     * <p>
+     * 为了快速完成前后端联调，当前直接从数据库按主键升序返回，不做推荐排序，后续可改为 ES / 推荐服务。
+     */
+    @Override
+    public PageResult<FindProductPageListRspVO> findRecommendProductList(FindProductPageListReqVO reqVO) {
+        Long categoryId = reqVO.getCategoryId();
+        int pageNo = Objects.isNull(reqVO.getPageNo()) ? 1 : reqVO.getPageNo();
+
+        // 分类筛选：支持一级/二级分类，展开为其下所有子分类 ID
+        List<Long> categoryIds = null;
+        if (Objects.nonNull(categoryId) && categoryId > 0) {
+            categoryIds = listCategoryIdsWithChildren(categoryId);
+        }
+
+        int totalCount = spuDOMapper.selectTotalCount(categoryIds);
+        if (totalCount == 0) {
+            return PageResult.success(Collections.emptyList(), pageNo, 0, PRODUCT_PAGE_SIZE);
+        }
+
+        long offset = PageResult.getOffset(pageNo, PRODUCT_PAGE_SIZE);
+        List<ProductSpuDO> spuDOS = spuDOMapper.selectPageList(categoryIds, offset, PRODUCT_PAGE_SIZE);
+        if (CollUtil.isEmpty(spuDOS)) {
+            // 页码超出总页数：返回空列表，但总数依然是真实值
+            return PageResult.success(Collections.emptyList(), pageNo, totalCount, PRODUCT_PAGE_SIZE);
+        }
+
+        // 批量聚合价格区间，避免逐条查询
+        List<Long> spuIds = spuDOS.stream().map(ProductSpuDO::getId).collect(Collectors.toList());
+        Map<Long, ProductSpuPriceDO> spuIdAndPriceMap = skuDOMapper.selectPriceRangeBySpuIds(spuIds).stream()
+                .collect(Collectors.toMap(ProductSpuPriceDO::getSpuId, priceDO -> priceDO));
+
+        // 批量查询品牌
+        List<Long> brandIds = spuDOS.stream()
+                .map(ProductSpuDO::getBrandId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .collect(Collectors.toList());
+        Map<Long, ProductBrandDO> brandIdAndDOMap = CollUtil.isEmpty(brandIds) ? Collections.emptyMap()
+                : brandDOMapper.selectByIds(brandIds).stream()
+                .collect(Collectors.toMap(ProductBrandDO::getId, brandDO -> brandDO));
+
+        List<FindProductPageListRspVO> productRspVOS = new ArrayList<>(spuDOS.size());
+        for (ProductSpuDO spuDO : spuDOS) {
+            ProductSpuPriceDO priceDO = spuIdAndPriceMap.get(spuDO.getId());
+            ProductBrandDO brandDO = Objects.isNull(spuDO.getBrandId()) ? null : brandIdAndDOMap.get(spuDO.getBrandId());
+
+            productRspVOS.add(FindProductPageListRspVO.builder()
+                    .spuId(spuDO.getId())
+                    .title(spuDO.getTitle())
+                    .mainImage(spuDO.getMainImage())
+                    .price(Objects.nonNull(priceDO) ? priceDO.getMinPrice() : null)
+                    .maxPrice(Objects.nonNull(priceDO) ? priceDO.getMaxPrice() : null)
+                    .brandName(Objects.nonNull(brandDO) ? brandDO.getBrandName() : null)
+                    .build());
+        }
+
+        return PageResult.success(productRspVOS, pageNo, totalCount, PRODUCT_PAGE_SIZE);
+    }
+
+    /**
+     * 接口：查询商品详情
+     */
+    @Override
+    public Result<FindProductDetailRspVO> findProductDetail(FindProductDetailReqVO reqVO) {
+        Long spuId = reqVO.getSpuId();
+
+        ProductSpuDO spuDO = spuDOMapper.selectByPrimaryKey(spuId);
+        if (Objects.isNull(spuDO) || Boolean.TRUE.equals(spuDO.getIsDeleted())) {
+            throw new BusinessException(ProductResultCodeEnum.PRODUCT_NOT_EXIST);
+        }
+        if (!ProductStatusEnum.ON_SALE.getCode().equals(spuDO.getStatus())) {
+            throw new BusinessException(ProductResultCodeEnum.PRODUCT_OFF_SALE);
+        }
+
+        // 1. SKU 列表（已上架 + 已售罄）
+        List<ProductSkuDO> skuDOS = skuDOMapper.selectBySpuId(spuId);
+        // 2. 每个 SKU 的规格组合
+        Map<Long, List<ProductSkuSpecRspVO>> skuIdAndSpecsMap = attributeDOMapper.selectSkuSpecsBySpuId(spuId).stream()
+                .collect(Collectors.groupingBy(ProductSkuSpecDO::getSkuId,
+                        Collectors.mapping(this::toSkuSpecRspVO, Collectors.toList())));
+
+        List<ProductSkuRspVO> skuRspVOS = new ArrayList<>(skuDOS.size());
+        BigDecimal price = null;
+        BigDecimal maxPrice = null;
+        for (ProductSkuDO skuDO : skuDOS) {
+            BigDecimal skuPrice = skuDO.getPrice();
+            if (Objects.nonNull(skuPrice)) {
+                if (Objects.isNull(price) || skuPrice.compareTo(price) < 0) {
+                    price = skuPrice;
+                }
+                if (Objects.isNull(maxPrice) || skuPrice.compareTo(maxPrice) > 0) {
+                    maxPrice = skuPrice;
+                }
+            }
+
+            skuRspVOS.add(ProductSkuRspVO.builder()
+                    .skuId(skuDO.getId())
+                    .skuCode(skuDO.getSkuCode())
+                    .price(skuPrice)
+                    .image(skuDO.getImage())
+                    .weight(skuDO.getWeight())
+                    .status(skuDO.getStatus())
+                    .specs(skuIdAndSpecsMap.getOrDefault(skuDO.getId(), Collections.emptyList()))
+                    .build());
+        }
+
+        // 3. 规格维度、商品参数
+        List<ProductSpecRspVO> specs = buildSpecs(attributeDOMapper.selectSpecsBySpuId(spuId));
+        List<ProductParamGroupRspVO> params = buildParamGroups(attributeDOMapper.selectParamsBySpuId(spuId));
+
+        // 4. 品牌、分类
+        ProductBrandDO brandDO = Objects.isNull(spuDO.getBrandId()) ? null : brandDOMapper.selectByPrimaryKey(spuDO.getBrandId());
+        ProductCategoryDO categoryDO = categoryDOMapper.selectByPrimaryKey(spuDO.getCategoryId());
+
+        FindProductDetailRspVO detailRspVO = FindProductDetailRspVO.builder()
+                .spuId(spuDO.getId())
+                .spuCode(spuDO.getSpuCode())
+                .title(spuDO.getTitle())
+                .subTitle(spuDO.getSubTitle())
+                .categoryId(spuDO.getCategoryId())
+                .categoryName(Objects.nonNull(categoryDO) ? categoryDO.getName() : null)
+                .categoryPath(buildCategoryPath(spuDO.getCategoryId()))
+                .brandId(spuDO.getBrandId())
+                .brandName(Objects.nonNull(brandDO) ? brandDO.getBrandName() : null)
+                .brandLogo(Objects.nonNull(brandDO) ? brandDO.getBrandLogo() : null)
+                .mainImage(spuDO.getMainImage())
+                .carouselImages(splitImages(spuDO.getCarouselImages()))
+                .detailImages(splitImages(spuDO.getDetailImages()))
+                .price(price)
+                .maxPrice(maxPrice)
+                .status(spuDO.getStatus())
+                .specs(specs)
+                .params(params)
+                .skus(skuRspVOS)
+                .build();
+
+        return Result.success(detailRspVO);
+    }
+
+    /**
+     * 广度优先展开分类及其所有子分类 ID
+     */
+    private List<Long> listCategoryIdsWithChildren(Long categoryId) {
+        List<ProductCategoryDO> all = categoryDOMapper.selectAll();
+        Map<Long, List<ProductCategoryDO>> parentIdAndChildrenMap = all.stream()
+                .collect(Collectors.groupingBy(ProductCategoryDO::getParentId));
+
+        List<Long> categoryIds = new ArrayList<>();
+        Deque<Long> queue = new ArrayDeque<>();
+        queue.add(categoryId);
+        while (!queue.isEmpty()) {
+            Long currentId = queue.poll();
+            categoryIds.add(currentId);
+            for (ProductCategoryDO child : parentIdAndChildrenMap.getOrDefault(currentId, Collections.emptyList())) {
+                queue.add(child.getId());
+            }
+        }
+        return categoryIds;
+    }
+
+    /**
+     * 规格维度分组：一个属性（如颜色）对应一组可选值
+     */
+    private List<ProductSpecRspVO> buildSpecs(List<ProductSpecDO> specDOS) {
+        Map<Long, ProductSpecRspVO> attrIdAndSpecMap = new LinkedHashMap<>();
+        Map<Long, Set<Long>> attrIdAndValIdsMap = new HashMap<>();
+        for (ProductSpecDO specDO : specDOS) {
+            ProductSpecRspVO specRspVO = attrIdAndSpecMap.computeIfAbsent(specDO.getAttrId(), attrId ->
+                    ProductSpecRspVO.builder()
+                            .attrId(attrId)
+                            .attrName(specDO.getAttrName())
+                            .values(new ArrayList<>())
+                            .build());
+
+            // 同一个属性值只保留一次
+            boolean isNewValue = attrIdAndValIdsMap
+                    .computeIfAbsent(specDO.getAttrId(), attrId -> new HashSet<>())
+                    .add(specDO.getAttrValId());
+            if (isNewValue) {
+                specRspVO.getValues().add(ProductSpecValueRspVO.builder()
+                        .attrValId(specDO.getAttrValId())
+                        .value(specDO.getAttrVal())
+                        .build());
+            }
+        }
+        return new ArrayList<>(attrIdAndSpecMap.values());
+    }
+
+    /**
+     * 商品参数按属性组分组
+     */
+    private List<ProductParamGroupRspVO> buildParamGroups(List<ProductParamDO> paramDOS) {
+        Map<Long, ProductParamGroupRspVO> groupIdAndGroupMap = new LinkedHashMap<>();
+        for (ProductParamDO paramDO : paramDOS) {
+            ProductParamGroupRspVO groupRspVO = groupIdAndGroupMap.computeIfAbsent(paramDO.getGroupId(), groupId ->
+                    ProductParamGroupRspVO.builder()
+                            .groupId(groupId)
+                            .groupName(paramDO.getGroupName())
+                            .params(new ArrayList<>())
+                            .build());
+            groupRspVO.getParams().add(ProductParamRspVO.builder()
+                    .attrId(paramDO.getAttrId())
+                    .attrName(paramDO.getAttrName())
+                    .value(paramDO.getAttrVal())
+                    .build());
+        }
+        return new ArrayList<>(groupIdAndGroupMap.values());
+    }
+
+    private ProductSkuSpecRspVO toSkuSpecRspVO(ProductSkuSpecDO skuSpecDO) {
+        return ProductSkuSpecRspVO.builder()
+                .attrId(skuSpecDO.getAttrId())
+                .attrName(skuSpecDO.getAttrName())
+                .attrValId(skuSpecDO.getAttrValId())
+                .value(skuSpecDO.getAttrVal())
+                .build();
+    }
+
+    /**
+     * 自底向上拼接分类路径，如：美妆个护 &gt; 护肤 &gt; 敏肌修护
+     */
+    private String buildCategoryPath(Long categoryId) {
+        Deque<String> categoryNames = new ArrayDeque<>();
+        Set<Long> visitedIds = new HashSet<>();
+        Long currentId = categoryId;
+        while (Objects.nonNull(currentId) && currentId > 0
+                && visitedIds.add(currentId) && categoryNames.size() < MAX_CATEGORY_LEVEL) {
+            ProductCategoryDO categoryDO = categoryDOMapper.selectByPrimaryKey(currentId);
+            if (Objects.isNull(categoryDO)) {
+                break;
+            }
+            categoryNames.addFirst(categoryDO.getName());
+            currentId = categoryDO.getParentId();
+        }
+        return String.join(" > ", categoryNames);
+    }
+
+    /**
+     * 数据库中以逗号分隔存储的图片字段转列表
+     */
+    private List<String> splitImages(String images) {
+        if (StringUtils.isBlank(images)) {
+            return Collections.emptyList();
+        }
+        return Arrays.stream(StringUtils.split(images, ","))
+                .map(String::trim)
+                .filter(StringUtils::isNotBlank)
+                .collect(Collectors.toList());
     }
 }

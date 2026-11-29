@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.redshop.product.biz.domain.mapper.ProductSkuDOMapper">
+
+    <resultMap id="BaseResultMap" type="com.redshop.product.biz.domain.dataobject.ProductSkuDO">
+        <id column="id" jdbcType="BIGINT" property="id"/>
+        <result column="spu_id" jdbcType="BIGINT" property="spuId"/>
+        <result column="sku_code" jdbcType="VARCHAR" property="skuCode"/>
+        <result column="price" jdbcType="DECIMAL" property="price"/>
+        <result column="image" jdbcType="VARCHAR" property="image"/>
+        <result column="weight" jdbcType="DECIMAL" property="weight"/>
+        <result column="status" jdbcType="TINYINT" property="status"/>
+        <result column="is_deleted" jdbcType="TINYINT" property="isDeleted"/>
+        <result column="create_time" jdbcType="TIMESTAMP" property="createTime"/>
+        <result column="update_time" jdbcType="TIMESTAMP" property="updateTime"/>
+    </resultMap>
+
+    <sql id="Base_Column_List">
+        id
+        , spu_id, sku_code, price, image, weight, `status`, is_deleted, create_time, update_time
+    </sql>
+
+    <!-- 可售 SKU：已上架（2）与已售罄（4），售罄仍需要在详情页展示规格 -->
+    <select id="selectBySpuId" resultMap="BaseResultMap">
+        select
+        <include refid="Base_Column_List"/>
+        from product_sku
+        where spu_id = #{spuId,jdbcType=BIGINT}
+          and is_deleted = 0
+          and `status` in (2, 4)
+        order by price asc, id asc
+    </select>
+
+    <!-- 批量聚合价格区间，避免推荐列表逐条查询 -->
+    <select id="selectPriceRangeBySpuIds"
+            resultType="com.redshop.product.biz.domain.dataobject.ProductSpuPriceDO">
+        select spu_id  as spuId,
+               min(price) as minPrice,
+               max(price) as maxPrice
+        from product_sku
+        where is_deleted = 0
+          and `status` in (2, 4)
+          and spu_id in
+        <foreach collection="spuIds" item="spuId" open="(" separator="," close=")">
+            #{spuId}
+        </foreach>
+        group by spu_id
+    </select>
+</mapper>

@@ -46,6 +46,11 @@ spring:
             - Path=/search/**
           filters:
             - StripPrefix=1
+        # 商品服务：ProductController 的映射路径本身就是 /product，故此处不做 StripPrefix
+        - id: product
+          uri: lb://redshop-product
+          predicates:
+            - Path=/product/**
   data:
     redis:
       database: 0 # Redis 数据库索引（默认为 0）
