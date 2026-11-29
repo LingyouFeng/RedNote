@@ -16,6 +16,7 @@ public enum ProductResultCodeEnum implements BaseExceptionInterface {
 
     // ----------- 业务异常状态码 -----------
     CATEGORY_NOT_EXIST(20001, "商品分类不存在"),
+    CATEGORY_UPDATE_ERROR(20002, "商品分类修改失败，请稍后重试"),
     ;
 
     private final Integer code;

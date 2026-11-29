@@ -2,8 +2,8 @@ package com.redshop.product.biz.service.impl;
 
 import cn.hutool.core.lang.Singleton;
 import com.alibaba.fastjson.JSON;
-import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
+import com.github.benmanes.caffeine.cache.LoadingCache;
 import com.rednote.common.exception.BusinessException;
 import com.rednote.common.response.Result;
 import com.redshop.product.biz.constant.MQConstants;
@@ -21,6 +21,8 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.rocketmq.client.producer.SendCallback;
 import org.apache.rocketmq.client.producer.SendResult;
 import org.apache.rocketmq.spring.core.RocketMQTemplate;
+import org.redisson.api.RLock;
+import org.redisson.api.RedissonClient;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -29,8 +31,8 @@ import org.springframework.messaging.support.MessageBuilder;
 import org.springframework.scripting.support.ResourceScriptSource;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.util.*;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 
 /**
@@ -48,27 +50,31 @@ public class ProductServiceImpl implements ProductService {
     @Resource
     private RocketMQTemplate rocketMQTemplate;
     @Resource
+    private RedissonClient redissonClient;
+    @Resource
     private ProductCategoryDOMapper categoryDOMapper;
 
     /**
-     * 商品分类信息本地缓存，极高热点读取数据，不设置过期时间
+     * 商品分类信息本地缓存（L1）。
+     * <p>
+     * - 极热点数据，不设置 expireAfterWrite，只按 maximumSize 淘汰；
+     * - refreshAfterWrite：访问时由后台线程异步刷新，刷新期间读请求继续返回旧值，不会阻塞、也不会击穿 Redis；
+     * - LoadingCache 的加载是单飞的，同一个 parentId 并发未命中只会回源一次。
      */
-    private static final Cache<Long, List<FindProductCategoryRspVO>> CATEGORY_LOCAL_CACHE = Caffeine.newBuilder()
+    private final LoadingCache<Long, List<FindProductCategoryRspVO>> CATEGORY_LOCAL_CACHE = Caffeine.newBuilder()
             .initialCapacity(200) // 设置初始容量为 200 个条目
             .maximumSize(200) // 设置缓存的最大容量为 200 个条目
+            .refreshAfterWrite(Duration.ofMinutes(1)) // 1 分钟访问时异步刷新一次
             .recordStats()  // 开启统计，便于观察命中率
-            .build();
+            .build(this::loadCategoriesByParentId);
 
     /**
-     * 本实例 L1 已应用到的分类数据版本。
-     * -1 表示尚未加载过，收到任何版本的消息都应处理。
+     * 重建商品分类 Redis 缓存的 lua 脚本路径
      */
-    private final AtomicLong localCategoryVersion = new AtomicLong(-1L);
-
-    private final static String UPDATE_CATEGORY_AND_VERSION_LUA = "/lua/update_category_and_version.lua";
+    private final static String REBUILD_CATEGORIES_LUA = "/lua/rebuild_categories.lua";
 
     /**
-     * 获取商品顶层分类
+     * 接口：获取商品顶层分类
      */
     @Override
     public Result<?> getTopCategories() {
@@ -76,7 +82,7 @@ public class ProductServiceImpl implements ProductService {
     }
 
     /**
-     * 根据 parentId 获取商品子级分类
+     * 接口：根据 parentId 获取商品子级分类
      */
     @Override
     public Result<?> getChildrenCategories(Long id) {
@@ -86,30 +92,35 @@ public class ProductServiceImpl implements ProductService {
     private List<FindProductCategoryRspVO> getCategoriesByParentId(Long parentId) {
         log.debug("查询商品分类开始, parentId={}", parentId);
 
-        // 1. 本地缓存（L1）
-        List<FindProductCategoryRspVO> local = CATEGORY_LOCAL_CACHE.getIfPresent(parentId);
-        if (local != null) {
-            log.debug("本地缓存命中, parentId={}, size={}", parentId, local.size());
-            return local;
-        }
+        // 本地缓存（L1）：未命中由 loader 回源，refreshAfterWrite 到期后后台异步刷新
+        return CATEGORY_LOCAL_CACHE.get(parentId);
+    }
+
+    /**
+     * L1 加载器：Redis（L2） -> DB。
+     * <p>
+     * 同一个 parentId 的加载由 Caffeine 保证单飞，并发未命中只会有一个线程执行到这里；
+     * 加载异常时不会写入缓存，下一次请求会重新尝试。
+     */
+    private List<FindProductCategoryRspVO> loadCategoriesByParentId(Long parentId) {
         log.debug("本地缓存未命中, parentId={}, 尝试查询 Redis", parentId);
 
-        // 2. Redis（L2）
+        // 1. Redis（L2）
         String key = RedisKeyConstants.PRODUCT_CATEGORIES_KEY;
-        if (redisTemplate.hasKey(key)) {
-            String json = (String) redisTemplate.opsForHash().get(key, String.valueOf(parentId));
-
-            List<FindProductCategoryRspVO> result = json != null
-                    ? JSON.parseArray(json, FindProductCategoryRspVO.class)
-                    : Collections.emptyList();
+        String json = (String) redisTemplate.opsForHash().get(key, String.valueOf(parentId));
+        if (json != null) {
+            List<FindProductCategoryRspVO> result = JSON.parseArray(json, FindProductCategoryRspVO.class);
             log.debug("Redis 缓存命中, key={}, parentId={}, size={}", key, parentId, result.size());
-
-            // 空列表也缓存，防止穿透到 DB
-            CATEGORY_LOCAL_CACHE.put(parentId, result);
             return result;
         }
 
-        // 3. 未命中，查 DB 全量，按 parentId 分组并直接转 VO
+        // json == null 时，区分“该 parentId 无子分类” 还是 “缓存整体未加载”
+        if (redisTemplate.hasKey(key)) {
+            // hash 存在但 field 不存在 → 确实无子分类，返回空列表（会被缓存，防穿透）
+            return Collections.emptyList();
+        }
+
+        // 2. 未命中，查 DB 全量，按 parentId 分组并直接转 VO
         log.info("本地缓存与 Redis 均未命中, 回源 DB 加载全量分类, parentId={}", parentId);
         List<ProductCategoryDO> all = categoryDOMapper.selectAll();
         Map<Long, List<FindProductCategoryRspVO>> voGrouped = buildVoGrouped(all);
@@ -121,15 +132,11 @@ public class ProductServiceImpl implements ProductService {
                         e -> JSON.toJSONString(e.getValue())
                 ));
 
-        // 4. 写入 redis 中
+        // 3. 重建 Redis（L2）
         redisTemplate.opsForHash().putAll(RedisKeyConstants.PRODUCT_CATEGORIES_KEY, cacheMap);
-        // 5. 回填本地缓存
-        voGrouped.forEach(CATEGORY_LOCAL_CACHE::put);
 
-        // 当前 parentId 可能没有子节点，也缓存一个空列表避免反复穿透
-        List<FindProductCategoryRspVO> result = voGrouped.getOrDefault(parentId, Collections.emptyList());
-        CATEGORY_LOCAL_CACHE.put(parentId, result);
-        return result;
+        // 当前 parentId 可能没有子节点，返回空列表避免反复穿透
+        return voGrouped.getOrDefault(parentId, Collections.emptyList());
     }
 
     /**
@@ -163,123 +170,144 @@ public class ProductServiceImpl implements ProductService {
 
     @Override
     public Result<?> updateCategories(UpdateProductCategoryReqVO reqVO) {
-        ProductCategoryDO categoryDO = categoryDOMapper.selectByPrimaryKey(reqVO.getId());
-        if (categoryDO == null) {
-            throw new BusinessException(ProductResultCodeEnum.CATEGORY_NOT_EXIST);
-        }
-        boolean isNeedUpdate = false;
-
-        // 分类名称
-        String name = reqVO.getName();
-        if (!StringUtils.isEmpty(name) && !StringUtils.equals(categoryDO.getName(), name)) {
-            isNeedUpdate = true;
-            categoryDO.setName(name);
+        // 构建分布式锁 Key
+        String lockKey = RedisKeyConstants.PRODUCT_UPDATE_CATEGORY_LOCK_KEY;
+        // 获取分布式锁对象
+        RLock lock = redissonClient.getLock(lockKey);
+        // 若获取锁失败，说明有其他人正在修改，直接抛出业务异常
+        if (!lock.tryLock()) {
+            log.warn("==> 商品分类正在被其他人修改，直接返回, lockKey: {}", lockKey);
+            throw new BusinessException(ProductResultCodeEnum.CATEGORY_UPDATE_ERROR);
         }
 
-        // 分类图片
-        String image = reqVO.getImage();
-        if (!StringUtils.isEmpty(image) && !StringUtils.equals(categoryDO.getImage(), image)) {
-            isNeedUpdate = true;
-            categoryDO.setImage(image);
-        }
+        // 获取锁成功，开始执行修改逻辑
+        try {
+            ProductCategoryDO categoryDO = categoryDOMapper.selectByPrimaryKey(reqVO.getId());
+            if (categoryDO == null) {
+                throw new BusinessException(ProductResultCodeEnum.CATEGORY_NOT_EXIST);
+            }
+            boolean isNeedUpdate = false;
 
-        // 分类顺序
-        Integer sort = reqVO.getSort();
-        if (!Objects.isNull(sort) && !Objects.equals(categoryDO.getSort(), sort)) {
-            isNeedUpdate = true;
-            categoryDO.setSort(sort);
-        }
+            // 分类名称
+            String name = reqVO.getName();
+            if (!StringUtils.isEmpty(name) && !StringUtils.equals(categoryDO.getName(), name)) {
+                isNeedUpdate = true;
+                categoryDO.setName(name);
+            }
 
-        if (isNeedUpdate) {
-            categoryDOMapper.updateByPrimaryKeySelective(categoryDO);
-            log.info("更新商品分类，categoryDO={}", JSON.toJSONString(categoryDO));
-        }
+            // 分类图片
+            String image = reqVO.getImage();
+            if (!StringUtils.isEmpty(image) && !StringUtils.equals(categoryDO.getImage(), image)) {
+                isNeedUpdate = true;
+                categoryDO.setImage(image);
+            }
 
-        // 使用 lua 脚本更新 redis 中商品分类数据和版本号
-        DefaultRedisScript<Long> updateProductCategoryScript = Singleton.get(UPDATE_CATEGORY_AND_VERSION_LUA, () -> {
-            DefaultRedisScript<Long> redisScript = new DefaultRedisScript<>();
-            // Lua 脚本路径
-            redisScript.setScriptSource(new ResourceScriptSource(new ClassPathResource(UPDATE_CATEGORY_AND_VERSION_LUA)));
-            // 返回值类型
-            redisScript.setResultType(Long.class);
-            return redisScript;
-        });
+            // 分类顺序
+            Integer sort = reqVO.getSort();
+            if (!Objects.isNull(sort) && !Objects.equals(categoryDO.getSort(), sort)) {
+                isNeedUpdate = true;
+                categoryDO.setSort(sort);
+            }
 
-        // 全量重载 DB，重建所有分片
-        List<ProductCategoryDO> all = categoryDOMapper.selectAll();
-        Map<Long, List<FindProductCategoryRspVO>> voGrouped = buildVoGrouped(all);
+            if (isNeedUpdate) {
+                categoryDOMapper.updateByPrimaryKeySelective(categoryDO);
+                log.info("更新商品分类，categoryDO={}", JSON.toJSONString(categoryDO));
+            }
 
-        List<String> args = new ArrayList<>(voGrouped.size() * 2);
-        voGrouped.forEach((parentId, list) -> {
-            args.add(String.valueOf(parentId));
-            args.add(JSON.toJSONString(list));
-        });
+            // 使用 lua 脚本原子重建 Redis 中的商品分类数据
+            DefaultRedisScript<Long> rebuildCategoriesScript = Singleton.get(REBUILD_CATEGORIES_LUA, () -> {
+                DefaultRedisScript<Long> redisScript = new DefaultRedisScript<>();
+                // Lua 脚本路径
+                redisScript.setScriptSource(new ResourceScriptSource(new ClassPathResource(REBUILD_CATEGORIES_LUA)));
+                // 返回值类型
+                redisScript.setResultType(Long.class);
+                return redisScript;
+            });
 
-        Long newVersion = redisTemplate.execute(
-                updateProductCategoryScript,
-                List.of(RedisKeyConstants.PRODUCT_CATEGORIES_VERSION_KEY,
-                        RedisKeyConstants.PRODUCT_CATEGORIES_KEY),
-                args.toArray()
-        );
-        log.info("商品分类 Redis 重建完成, newVersion={}", newVersion);
+            // 全量重载 DB，重建所有分片
+            List<ProductCategoryDO> all = categoryDOMapper.selectAll();
+            Map<Long, List<FindProductCategoryRspVO>> voGrouped = buildVoGrouped(all);
 
-        // 发送 MQ 广播通知，通知各实例更新
-        // 构建消息对象，并将 DTO 转成 Json 字符串设置到消息体中
-        UpdateProductCategoryMqDTO mqDTO = UpdateProductCategoryMqDTO.builder()
-                .id(categoryDO.getId())
-                .name(categoryDO.getName())
-                .image(categoryDO.getImage())
-                .sort(categoryDO.getSort())
-                .msgVersion(newVersion)
-                .build();
+            List<String> args = new ArrayList<>(voGrouped.size() * 2);
+            voGrouped.forEach((parentId, list) -> {
+                args.add(String.valueOf(parentId));
+                args.add(JSON.toJSONString(list));
+            });
 
-        Message<String> message = MessageBuilder.withPayload(JSON.toJSONString(mqDTO))
-                .build();
+            try {
+                redisTemplate.execute(
+                        rebuildCategoriesScript,
+                        List.of(RedisKeyConstants.PRODUCT_CATEGORIES_KEY),
+                        args.toArray()
+                );
+            } catch (Exception e) {
+                log.error("商品分类 Redis 重建失败, size={}", voGrouped.size(), e);
+                throw new BusinessException(ProductResultCodeEnum.CATEGORY_UPDATE_ERROR);
+            }
+            log.info("商品分类 Redis 重建完成, size={}", voGrouped.size());
 
-        // 异步发送 MQ 消息，提升接口响应速度
-        rocketMQTemplate.asyncSend(MQConstants.TOPIC_DELETE_PRODUCT_CATEGORY_LOCAL_CACHE, message,
-                new SendCallback() {
-                    @Override
-                    public void onSuccess(SendResult sendResult) {
-                        log.info("==> 【更新商品分类】MQ 发送成功，SendResult: {}", sendResult);
+            // 本实例立即生效；其它实例靠 MQ 广播立即刷新，refreshAfterWrite 只是兜底
+            refreshLocalCache(voGrouped);
+
+            // 发送 MQ 广播，通知所有实例刷新各自的 L1
+            UpdateProductCategoryMqDTO mqDTO = UpdateProductCategoryMqDTO.builder()
+                    .id(categoryDO.getId())
+                    .name(categoryDO.getName())
+                    .image(categoryDO.getImage())
+                    .sort(categoryDO.getSort())
+                    .build();
+            Message<String> message = MessageBuilder.withPayload(JSON.toJSONString(mqDTO)).build();
+
+            rocketMQTemplate.asyncSend(MQConstants.TOPIC_UPDATE_PRODUCT_CATEGORY_LOCAL_CACHE, message,
+                    new SendCallback() {
+                        @Override
+                        public void onSuccess(SendResult sendResult) {
+                            log.info("==> 【更新商品分类】广播 MQ 发送成功，SendResult: {}", sendResult);
+                        }
+
+                        @Override
+                        public void onException(Throwable throwable) {
+                            log.error("==> 【更新商品分类】广播 MQ 发送异常，等待 refreshAfterWrite 兜底: ", throwable);
+                        }
                     }
-
-                    @Override
-                    public void onException(Throwable throwable) {
-                        log.error("==> 【更新商品分类】MQ 发送异常: ", throwable);
-                    }
-                }
-        );
-
+            );
+        } finally {
+            // 只释放当前线程持有的锁
+            if (lock.isHeldByCurrentThread()) {
+                lock.unlock();
+            }
+        }
         return Result.success();
     }
 
     @Override
-    public void refreshLocalCacheByVersion(Long msgVersion) {
-        if (msgVersion == null || msgVersion <= localCategoryVersion.get()) {
-            log.debug("跳过过期分类刷新消息, msgVersion={}, localVersion={}", msgVersion, localCategoryVersion.get());
-            return;
-        }
-
-        // 以 Redis 当前数据为准重载，不信任消息体内容（消息可能乱序）
+    public void refreshLocalCacheFromRedis() {
         Map<Object, Object> entries = redisTemplate.opsForHash()
                 .entries(RedisKeyConstants.PRODUCT_CATEGORIES_KEY);
+        if (entries.isEmpty()) {
+            // Redis 中没有数据（被清空等），直接失效 L1，下一次读会回源 DB 重建
+            CATEGORY_LOCAL_CACHE.invalidateAll();
+            log.warn("Redis 中暂无商品分类数据，已失效本实例 L1");
+            return;
+        }
 
         Map<Long, List<FindProductCategoryRspVO>> voGrouped = new HashMap<>(entries.size());
         entries.forEach((k, v) -> voGrouped.put(
                 Long.valueOf(k.toString()),
                 JSON.parseArray(v.toString(), FindProductCategoryRspVO.class)));
 
-        refreshLocalCache(voGrouped, msgVersion);
+        refreshLocalCache(voGrouped);
     }
 
     /**
-     * 用给定分片数据整体替换本实例 L1，并推进本地版本号
+     * 用给定分片数据整体替换本实例 L1
      */
-    private void refreshLocalCache(Map<Long, List<FindProductCategoryRspVO>> voGrouped, Long version) {
-        CATEGORY_LOCAL_CACHE.invalidateAll();
-        voGrouped.forEach(CATEGORY_LOCAL_CACHE::put);
-        localCategoryVersion.updateAndGet(v -> Math.max(v, version));
-        log.info("本实例 L1 已刷新, size={}, localVersion={}", voGrouped.size(), localCategoryVersion.get());
+    private void refreshLocalCache(Map<Long, List<FindProductCategoryRspVO>> voGrouped) {
+        Map<Long, List<FindProductCategoryRspVO>> cacheMap = CATEGORY_LOCAL_CACHE.asMap();
+        // 先覆盖新数据，旧 key 仍在，读请求始终能命中
+        cacheMap.putAll(voGrouped);
+        // 再删掉新数据里不存在的旧 key（分类几乎不会删，但保留正确性）
+        cacheMap.keySet().removeIf(k -> !voGrouped.containsKey(k));
+        log.info("本实例 L1 已刷新, size={}", voGrouped.size());
     }
 }

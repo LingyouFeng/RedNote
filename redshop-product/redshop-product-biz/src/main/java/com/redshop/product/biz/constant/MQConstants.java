@@ -1,6 +1,7 @@
 package com.redshop.product.biz.constant;
 
 /**
+ * MQ 常量
  *
  * @author Jason Feng
  * @since 2026-11-28 21:19
@@ -8,7 +9,7 @@ package com.redshop.product.biz.constant;
 public interface MQConstants {
 
     /**
-     * Topic 主题：删除商品分类本地缓存
+     * Topic 主题：更新商品分类本地缓存（广播）
      */
-    String TOPIC_DELETE_PRODUCT_CATEGORY_LOCAL_CACHE = "DeleteProductCategoryLocalCacheTopic";
+    String TOPIC_UPDATE_PRODUCT_CATEGORY_LOCAL_CACHE = "UpdateProductCategoryLocalCacheTopic";
 }

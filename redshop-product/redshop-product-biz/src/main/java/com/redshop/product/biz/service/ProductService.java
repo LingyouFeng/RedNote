@@ -16,5 +16,8 @@ public interface ProductService {
 
     Result<?> updateCategories(UpdateProductCategoryReqVO reqVO);
 
-    void refreshLocalCacheByVersion(Long msgVersion);
+    /**
+     * 从 Redis 重新加载商品分类并刷新本实例 L1（供 MQ 广播消费调用）
+     */
+    void refreshLocalCacheFromRedis();
 }
