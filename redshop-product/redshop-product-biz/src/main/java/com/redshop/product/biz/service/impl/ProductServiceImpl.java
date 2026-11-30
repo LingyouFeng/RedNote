@@ -10,6 +10,7 @@ import com.rednote.common.response.PageResult;
 import com.rednote.common.response.Result;
 import com.redshop.product.api.dto.req.FindCartSkuListReqDTO;
 import com.redshop.product.api.dto.req.FindStoreProductPageListReqDTO;
+import com.redshop.product.api.dto.resp.CartSkuAttrDTO;
 import com.redshop.product.api.dto.resp.CartSkuRspDTO;
 import com.redshop.product.api.dto.resp.FindStoreProductItemRspDTO;
 import com.redshop.product.api.dto.resp.FindStoreProductPageRspDTO;
@@ -36,6 +37,8 @@ import com.redshop.product.biz.model.vo.FindProductDetailReqVO;
 import com.redshop.product.biz.model.vo.FindProductDetailRspVO;
 import com.redshop.product.biz.model.vo.FindProductPageListReqVO;
 import com.redshop.product.biz.model.vo.FindProductPageListRspVO;
+import com.redshop.product.biz.model.vo.FindSkuSpecReqVO;
+import com.redshop.product.biz.model.vo.FindSkuSpecRspVO;
 import com.redshop.product.biz.model.vo.ProductParamGroupRspVO;
 import com.redshop.product.biz.model.vo.ProductParamRspVO;
 import com.redshop.product.biz.model.vo.ProductSkuRspVO;
@@ -620,7 +623,8 @@ public class ProductServiceImpl implements ProductService {
         List<CartSkuRspDTO> cartSkuRspDTOS = new ArrayList<>(skuDOS.size());
         for (ProductSkuDO skuDO : skuDOS) {
             ProductSpuDO spuDO = spuIdAndDOMap.get(skuDO.getSpuId());
-            String specText = skuIdAndSpecsMap.getOrDefault(skuDO.getId(), Collections.emptyList()).stream()
+            List<ProductSkuSpecDO> skuSpecDOS = skuIdAndSpecsMap.getOrDefault(skuDO.getId(), Collections.emptyList());
+            String specText = skuSpecDOS.stream()
                     .map(specDO -> specDO.getAttrName() + ":" + specDO.getAttrVal())
                     .collect(Collectors.joining(" / "));
 
@@ -638,11 +642,103 @@ public class ProductServiceImpl implements ProductService {
                     .spuStatus(Objects.nonNull(spuDO) ? spuDO.getStatus() : null)
                     .spuDeleted(Objects.nonNull(spuDO) ? spuDO.getIsDeleted() : null)
                     .specText(specText)
+                    .attrs(skuSpecDOS.stream()
+                            .map(specDO -> CartSkuAttrDTO.builder()
+                                    .attrId(specDO.getAttrId())
+                                    .attrName(specDO.getAttrName())
+                                    .attrValId(specDO.getAttrValId())
+                                    .attrVal(specDO.getAttrVal())
+                                    .build())
+                            .collect(Collectors.toList()))
                     .build());
         }
 
         return Result.success(cartSkuRspDTOS);
     }
+
+    /**
+     * 接口：根据 SKU ID 查询规格矩阵（供购物车改规格弹窗 RPC 调用）
+     */
+    @Override
+    public Result<FindSkuSpecRspVO> findSkuSpec(FindSkuSpecReqVO reqVO) {
+        Long skuId = Objects.isNull(reqVO) ? null : reqVO.getSkuId();
+        if (Objects.isNull(skuId)) {
+            return Result.success(null);
+        }
+
+        List<ProductSkuDO> skuDOS = skuDOMapper.selectBySkuIds(Collections.singletonList(skuId));
+        if (CollUtil.isEmpty(skuDOS)) {
+            return Result.success(null);
+        }
+        ProductSkuDO skuDO = skuDOS.get(0);
+        Long spuId = skuDO.getSpuId();
+
+        ProductSpuDO spuDO = spuDOMapper.selectByIds(Collections.singletonList(spuId)).stream()
+                .findFirst()
+                .orElse(null);
+
+        // 规格维度（销售属性）
+        List<FindSkuSpecRspVO.SpecGroup> specs = buildSpecGroups(attributeDOMapper.selectSpecsBySpuId(spuId));
+
+        // 该 SPU 下全部可售 SKU 及其规格组合
+        List<ProductSkuDO> allSkuDOS = skuDOMapper.selectBySpuId(spuId);
+        Map<Long, List<ProductSkuSpecDO>> skuIdAndSpecsMap = attributeDOMapper.selectSkuSpecsBySpuId(spuId).stream()
+                .collect(Collectors.groupingBy(ProductSkuSpecDO::getSkuId));
+
+        List<FindSkuSpecRspVO.SkuOption> skuOptions = allSkuDOS.stream()
+                .map(item -> FindSkuSpecRspVO.SkuOption.builder()
+                        .skuId(item.getId())
+                        .price(item.getPrice())
+                        .image(item.getImage())
+                        .status(item.getStatus())
+                        .attrValIds(attrValIds(skuIdAndSpecsMap.get(item.getId())))
+                        .build())
+                .collect(Collectors.toList());
+
+        return Result.success(FindSkuSpecRspVO.builder()
+                .skuId(skuId)
+                .spuId(spuId)
+                .title(Objects.nonNull(spuDO) ? spuDO.getTitle() : null)
+                .image(firstNotBlank(skuDO.getImage(), Objects.nonNull(spuDO) ? spuDO.getMainImage() : null))
+                .price(skuDO.getPrice())
+                .skuStatus(skuDO.getStatus())
+                .spuStatus(Objects.nonNull(spuDO) ? spuDO.getStatus() : null)
+                .selectedAttrValIds(attrValIds(skuIdAndSpecsMap.get(skuId)))
+                .specs(specs)
+                .skus(skuOptions)
+                .build());
+    }
+
+    private List<Long> attrValIds(List<ProductSkuSpecDO> skuSpecDOS) {
+        if (CollUtil.isEmpty(skuSpecDOS)) {
+            return Collections.emptyList();
+        }
+        return skuSpecDOS.stream()
+                .map(ProductSkuSpecDO::getAttrValId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toList());
+    }
+
+    private List<FindSkuSpecRspVO.SpecGroup> buildSpecGroups(List<ProductSpecDO> specDOS) {
+        return buildSpecs(specDOS).stream()
+                .map(spec -> FindSkuSpecRspVO.SpecGroup.builder()
+                        .attrId(spec.getAttrId())
+                        .attrName(spec.getAttrName())
+                        .values(spec.getValues().stream()
+                                .map(value -> FindSkuSpecRspVO.SpecValue.builder()
+                                        .attrValId(value.getAttrValId())
+                                        .value(value.getValue())
+                                        .build())
+                                .collect(Collectors.toList()))
+                        .build())
+                .collect(Collectors.toList());
+    }
+
+    private String firstNotBlank(String first, String second) {
+        return Objects.nonNull(first) && !first.isEmpty() ? first : second;
+    }
+
+
 
     /**
      * 广度优先展开分类及其所有子分类 ID

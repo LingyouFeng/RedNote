@@ -6,6 +6,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 /**
  * 购物车所需的商品信息（以 SKU 为维度）
@@ -83,4 +84,9 @@ public class CartSkuRspDTO {
      * 规格文案，如：颜色:雾霾蓝 / 尺码:M
      */
     private String specText;
+
+    /**
+     * 该 SKU 的规格组合（属性 + 属性值），购物车用来渲染标签、回显选中项
+     */
+    private List<CartSkuAttrDTO> attrs;
 }

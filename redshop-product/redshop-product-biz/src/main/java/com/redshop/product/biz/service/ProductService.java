@@ -10,6 +10,8 @@ import com.redshop.product.biz.model.vo.FindProductDetailReqVO;
 import com.redshop.product.biz.model.vo.FindProductDetailRspVO;
 import com.redshop.product.biz.model.vo.FindProductPageListReqVO;
 import com.redshop.product.biz.model.vo.FindProductPageListRspVO;
+import com.redshop.product.biz.model.vo.FindSkuSpecReqVO;
+import com.redshop.product.biz.model.vo.FindSkuSpecRspVO;
 import com.redshop.product.biz.model.vo.UpdateProductCategoryReqVO;
 
 import java.util.List;
@@ -58,6 +60,14 @@ public interface ProductService {
      * @return 商品信息集合
      */
     Result<List<CartSkuRspDTO>> findCartSkuList(FindCartSkuListReqDTO reqDTO);
+
+    /**
+     * 根据 SKU ID 查询规格矩阵（商品详情页 / 购物车点属性标签弹规格页）
+     *
+     * @param reqVO SKU ID
+     * @return 规格维度 + 全部可售 SKU + 当前选中值
+     */
+    Result<FindSkuSpecRspVO> findSkuSpec(FindSkuSpecReqVO reqVO);
 
     /**
      * 从 Redis 重新加载商品分类并刷新本实例 L1（供 MQ 广播消费调用）

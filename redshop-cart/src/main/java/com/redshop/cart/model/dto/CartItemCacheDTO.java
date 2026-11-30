@@ -6,9 +6,10 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 /**
- * 购物车缓存项（Redis ZSet 的 member），商品信息与数量放在一起
+ * 购物车项（服务内部装配后的模型，分别来自 order / info / attr / qty 四个结构）
  *
  * @author Jason Feng
  * @since 2026-11-29 20:12
@@ -40,17 +41,17 @@ public class CartItemCacheDTO {
     private Integer quantity;
 
     /**
-     * 加入购物车时间（毫秒时间戳），同时作为 ZSet 的 score
+     * 加入购物车时间（毫秒时间戳），即 order ZSet 的 score
      */
     private Long addTime;
 
     /**
-     * 商品标题（快照，商品服务不可用时兜底展示）
+     * 商品标题快照
      */
     private String title;
 
     /**
-     * 商品图片（快照）
+     * 商品图片快照
      */
     private String image;
 
@@ -60,7 +61,7 @@ public class CartItemCacheDTO {
     private String specText;
 
     /**
-     * 加购时价格（快照，展示时优先取实时价格）
+     * 加购时价格快照
      */
     private BigDecimal price;
 
@@ -73,4 +74,9 @@ public class CartItemCacheDTO {
      * SPU 状态快照
      */
     private Integer spuStatus;
+
+    /**
+     * 已选规格（属性 ID + 属性值 ID）
+     */
+    private List<CartAttrCacheDTO> attrs;
 }

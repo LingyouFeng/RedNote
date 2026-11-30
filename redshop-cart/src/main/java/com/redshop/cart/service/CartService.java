@@ -5,6 +5,7 @@ import com.redshop.cart.model.vo.AddCartReqVO;
 import com.redshop.cart.model.vo.DeleteCartReqVO;
 import com.redshop.cart.model.vo.FindCartRspVO;
 import com.redshop.cart.model.vo.UpdateCartQuantityReqVO;
+import com.redshop.cart.model.vo.UpdateCartSkuReqVO;
 
 /**
  * 购物车服务
@@ -58,4 +59,15 @@ public interface CartService {
      * @return 件数
      */
     Result<Integer> getCartCount();
+
+    /**
+     * 修改购物车商品的规格（同 SPU 内换 SKU，保留数量）
+     * <p>
+     * 弹规格页所需的「规格维度 + 可选值 + 全部 SKU」在商品服务：
+     * GET /product/sku/spec?skuId=xxx
+     *
+     * @param reqVO 原 SKU ID + 新 SKU ID
+     * @return 响应结果
+     */
+    Result<?> updateCartSku(UpdateCartSkuReqVO reqVO);
 }

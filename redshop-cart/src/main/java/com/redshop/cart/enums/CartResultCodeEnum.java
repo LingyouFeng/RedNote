@@ -21,6 +21,7 @@ public enum CartResultCodeEnum implements BaseExceptionInterface {
     QUANTITY_INVALID(22004, "购买数量不合法"),
     CART_ITEM_NOT_EXIST(22005, "购物车中不存在该商品"),
     CART_OPERATE_ERROR(22006, "购物车操作失败，请稍后重试"),
+    SKU_NOT_SAME_SPU(22007, "只能切换同一个商品下的规格"),
     ;
 
     private final Integer code;

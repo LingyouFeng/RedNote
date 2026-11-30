@@ -10,6 +10,8 @@ import com.redshop.product.biz.model.vo.FindProductDetailReqVO;
 import com.redshop.product.biz.model.vo.FindProductDetailRspVO;
 import com.redshop.product.biz.model.vo.FindProductPageListReqVO;
 import com.redshop.product.biz.model.vo.FindProductPageListRspVO;
+import com.redshop.product.biz.model.vo.FindSkuSpecReqVO;
+import com.redshop.product.biz.model.vo.FindSkuSpecRspVO;
 import com.redshop.product.biz.model.vo.UpdateProductCategoryReqVO;
 import com.redshop.product.biz.service.ProductService;
 import jakarta.annotation.Resource;
@@ -82,5 +84,13 @@ public class ProductController {
     @PostMapping(value = "/cart/sku/list")
     public Result<List<CartSkuRspDTO>> findCartSkuList(@RequestBody FindCartSkuListReqDTO reqDTO) {
         return productService.findCartSkuList(reqDTO);
+    }
+
+    /**
+     * 查询 SKU 的规格矩阵（商品详情页 / 购物车点属性标签弹规格页）
+     */
+    @GetMapping(value = "/sku/spec")
+    public Result<FindSkuSpecRspVO> findSkuSpec(@Valid FindSkuSpecReqVO reqVO) {
+        return productService.findSkuSpec(reqVO);
     }
 }

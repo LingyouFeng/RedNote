@@ -11,19 +11,29 @@ import com.redshop.cart.domain.dataobject.CartDO;
 import com.redshop.cart.domain.mapper.CartDOMapper;
 import com.redshop.cart.enums.CartOperateTypeEnum;
 import com.redshop.cart.enums.CartResultCodeEnum;
+import com.redshop.cart.model.dto.CartAttrCacheDTO;
 import com.redshop.cart.model.dto.CartItemCacheDTO;
+import com.redshop.cart.model.dto.CartItemInfoCacheDTO;
 import com.redshop.cart.model.dto.CartOperateMqDTO;
-import com.redshop.cart.model.vo.*;
+import com.redshop.cart.model.vo.AddCartReqVO;
+import com.redshop.cart.model.vo.CartItemRspVO;
+import com.redshop.cart.model.vo.CartStoreGroupRspVO;
+import com.redshop.cart.model.vo.DeleteCartReqVO;
+import com.redshop.cart.model.vo.FindCartRspVO;
+import com.redshop.cart.model.vo.UpdateCartQuantityReqVO;
+import com.redshop.cart.model.vo.UpdateCartSkuReqVO;
 import com.redshop.cart.mq.CartMqProducer;
 import com.redshop.cart.rpc.ProductRpcService;
 import com.redshop.cart.rpc.StoreRpcService;
 import com.redshop.cart.service.CartService;
+import com.redshop.product.api.dto.resp.CartSkuAttrDTO;
 import com.redshop.product.api.dto.resp.CartSkuRspDTO;
 import com.redshop.store.api.dto.resp.FindStoreRspDTO;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -33,18 +43,26 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.ZoneId;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 /**
  * 购物车服务
  * <p>
- * 存储结构：每个用户一个 Redis ZSet，key = cart:{userId}
- * - member：购物车项 JSON（{@link CartItemCacheDTO}，商品信息与数量放在一起）
- * - score：加购时间戳（毫秒）
- * <p>
- * 读写路径：Redis（主存储）-> 未命中回源 DB 并回填；写操作只改 Redis，
- * 之后发 MQ 异步把「最终数量」落库到 cart 表。
+ * Redis 结构（每个用户 4 个 key，均带 {userId} hash tag 保证同槽）：
+ * <ul>
+ *     <li>cart:{userId}:order  ZSet  member=skuId score=加购时间，只负责排序</li>
+ *     <li>cart:{userId}:info   Hash  商品信息快照（标题/图/价/店铺），很少变</li>
+ *     <li>cart:{userId}:attr   Hash  已选规格（attrId + attrValId），改规格时变</li>
+ *     <li>cart:{userId}:qty    Hash  数量，最频繁变更，字段级更新</li>
+ * </ul>
+ * 写操作只改 Redis，之后发 MQ 异步把最终数量落库。
  *
  * @author Jason Feng
  * @since 2026-11-29 17:35
@@ -52,6 +70,31 @@ import java.util.stream.Collectors;
 @Slf4j
 @Service
 public class CartServiceImpl implements CartService {
+
+    private static final String CART_ADD_LUA = "/lua/cart_add.lua";
+    private static final String CART_SET_QUANTITY_LUA = "/lua/cart_set_quantity.lua";
+    private static final String CART_DELETE_LUA = "/lua/cart_delete.lua";
+    private static final String CART_CHANGE_SKU_LUA = "/lua/cart_change_sku.lua";
+
+    /**
+     * 单个 SKU 最多购买件数
+     */
+    private static final int MAX_QUANTITY = 99;
+
+    /**
+     * 商品状态：已上架
+     */
+    private static final int STATUS_ON_SALE = 2;
+
+    /**
+     * 商品状态：已售罄（购物车里仍可展示，标记为暂不可购买）
+     */
+    private static final int STATUS_SOLD_OUT = 4;
+
+    /**
+     * 未知店铺兜底名称
+     */
+    private static final String UNKNOWN_STORE_NAME = "未知店铺";
 
     @Resource(name = "stringRedisTemplate")
     private StringRedisTemplate redisTemplate;
@@ -64,21 +107,7 @@ public class CartServiceImpl implements CartService {
     @Resource
     private StoreRpcService storeRpcService;
 
-    // 添加购物车 lua 脚本路径
-    private static final String CART_ADD_LUA = "/lua/cart_add.lua";
-    // 设置购物车数量 lua 脚本路径
-    private static final String CART_SET_QUANTITY_LUA = "/lua/cart_set_quantity.lua";
-    // 删除购物车 lua 脚本路径
-    private static final String CART_DELETE_LUA = "/lua/cart_delete.lua";
-    // 单个 SKU 最多购买件数
-    private static final int MAX_QUANTITY = 99;
-    // 商品状态：已上架
-    private static final int STATUS_ON_SALE = 2;
-    // 商品状态：已售罄（购物车里仍可展示，标记为暂不可购买）
-    private static final int STATUS_SOLD_OUT = 4;
-    // 未知店铺兜底名称
-    private static final String UNKNOWN_STORE_NAME = "未知店铺";
-
+    // ==================== 对外接口 ====================
 
     @Override
     public Result<?> addCart(AddCartReqVO reqVO) {
@@ -86,45 +115,16 @@ public class CartServiceImpl implements CartService {
         int quantity = Objects.isNull(reqVO.getQuantity()) ? 1 : reqVO.getQuantity();
         checkQuantity(quantity);
 
-        // 校验商品可售，同时拿到商品信息快照写进缓存
         CartSkuRspDTO sku = productRpcService.findCartSku(reqVO.getSkuId());
-        if (Objects.isNull(sku) || Boolean.TRUE.equals(sku.getSkuDeleted()) || Boolean.TRUE.equals(sku.getSpuDeleted())) {
-            throw new BusinessException(CartResultCodeEnum.SKU_NOT_EXIST);
-        }
-        if (!Objects.equals(sku.getSkuStatus(), STATUS_ON_SALE) || !Objects.equals(sku.getSpuStatus(), STATUS_ON_SALE)) {
-            throw new BusinessException(CartResultCodeEnum.SKU_OFF_SALE);
-        }
+        checkSkuOnSale(sku);
 
         long now = System.currentTimeMillis();
-        CartItemCacheDTO payload = CartItemCacheDTO.builder()
-                .skuId(sku.getSkuId())
-                .spuId(sku.getSpuId())
-                .storeId(sku.getStoreId())
-                .quantity(0)
-                .addTime(now)
-                .title(sku.getSpuTitle())
-                .image(firstNotBlank(sku.getSkuImage(), sku.getMainImage()))
-                .specText(sku.getSpecText())
-                .price(sku.getPrice())
-                .skuStatus(sku.getSkuStatus())
-                .spuStatus(sku.getSpuStatus())
-                .build();
+        Long finalQuantity = addCacheItem(userId, sku, quantity, now);
 
-        // 1. 写 Redis（Lua 里完成累加，返回最终数量）
-        Long finalQuantity = addCacheItem(userId, sku.getSkuId(), quantity, payload, now);
-        log.info("用户 {} 加入购物车, skuId: {}, 本次: {}, 最终: {}", userId, sku.getSkuId(), quantity, finalQuantity);
+        log.info("用户 {} 加入购物车, skuId: {}, 本次: {}, 最终: {}",
+                userId, sku.getSkuId(), quantity, finalQuantity);
 
-        // 2. 异步落库
-        cartMqProducer.send(CartOperateMqDTO.builder()
-                .userId(userId)
-                .operateType(CartOperateTypeEnum.UPSERT.getCode())
-                .skuId(sku.getSkuId())
-                .spuId(sku.getSpuId())
-                .storeId(sku.getStoreId())
-                .quantity(finalQuantity.intValue())
-                .opTime(now)
-                .build());
-
+        sendUpsert(userId, sku.getSkuId(), sku.getSpuId(), sku.getStoreId(), finalQuantity.intValue());
         return Result.success();
     }
 
@@ -150,7 +150,7 @@ public class CartServiceImpl implements CartService {
         Map<Long, FindStoreRspDTO> storeIdAndStoreMap = storeRpcService.findByIds(storeIds).stream()
                 .collect(Collectors.toMap(FindStoreRspDTO::getId, store -> store, (a, b) -> a));
 
-        // 按店铺分组，店铺按 storeId 升序，店内按加购时间倒序（缓存本身就是倒序）
+        // 按店铺分组，店铺按 storeId 升序，店内按加购时间倒序
         Map<Long, CartStoreGroupRspVO> storeIdAndGroupMap = new TreeMap<>();
         int totalQuantity = 0;
         BigDecimal totalPrice = BigDecimal.ZERO;
@@ -159,7 +159,8 @@ public class CartServiceImpl implements CartService {
             CartSkuRspDTO live = skuIdAndSkuMap.get(item.getSkuId());
 
             String title = Objects.nonNull(live) ? live.getSpuTitle() : item.getTitle();
-            String image = Objects.nonNull(live) ? firstNotBlank(live.getSkuImage(), live.getMainImage()) : item.getImage();
+            String image = Objects.nonNull(live)
+                    ? firstNotBlank(live.getSkuImage(), live.getMainImage()) : item.getImage();
             BigDecimal price = Objects.nonNull(live) ? live.getPrice() : item.getPrice();
             Integer skuStatus = Objects.nonNull(live) ? live.getSkuStatus() : item.getSkuStatus();
             Integer spuStatus = Objects.nonNull(live) ? live.getSpuStatus() : item.getSpuStatus();
@@ -211,25 +212,12 @@ public class CartServiceImpl implements CartService {
         int quantity = reqVO.getQuantity();
         checkQuantity(quantity);
 
-        CartItemCacheDTO item = getCacheItem(userId, reqVO.getSkuId());
-        if (Objects.isNull(item)) {
+        CartItemInfoCacheDTO info = getCacheItemInfo(userId, reqVO.getSkuId());
+        if (Objects.isNull(info) || !setCacheQuantity(userId, reqVO.getSkuId(), quantity)) {
             throw new BusinessException(CartResultCodeEnum.CART_ITEM_NOT_EXIST);
         }
 
-        if (!setCacheQuantity(userId, reqVO.getSkuId(), quantity)) {
-            throw new BusinessException(CartResultCodeEnum.CART_ITEM_NOT_EXIST);
-        }
-
-        cartMqProducer.send(CartOperateMqDTO.builder()
-                .userId(userId)
-                .operateType(CartOperateTypeEnum.UPSERT.getCode())
-                .skuId(reqVO.getSkuId())
-                .spuId(item.getSpuId())
-                .storeId(item.getStoreId())
-                .quantity(quantity)
-                .opTime(System.currentTimeMillis())
-                .build());
-
+        sendUpsert(userId, reqVO.getSkuId(), info.getSpuId(), info.getStoreId(), quantity);
         return Result.success();
     }
 
@@ -248,12 +236,7 @@ public class CartServiceImpl implements CartService {
         for (Long skuId : skuIds) {
             if (deleteCacheItem(userId, skuId)) {
                 removed++;
-                cartMqProducer.send(CartOperateMqDTO.builder()
-                        .userId(userId)
-                        .operateType(CartOperateTypeEnum.DELETE.getCode())
-                        .skuId(skuId)
-                        .opTime(System.currentTimeMillis())
-                        .build());
+                sendDelete(userId, skuId);
             }
         }
 
@@ -287,13 +270,47 @@ public class CartServiceImpl implements CartService {
         return Result.success(total);
     }
 
-    // ==================== Redis 操作 ====================
+    @Override
+    public Result<?> updateCartSku(UpdateCartSkuReqVO reqVO) {
+        Long userId = getCurrentUserId();
+        Long oldSkuId = reqVO.getSkuId();
+        Long newSkuId = reqVO.getNewSkuId();
+        if (Objects.equals(oldSkuId, newSkuId)) {
+            return Result.success();
+        }
+
+        CartItemInfoCacheDTO oldInfo = getCacheItemInfo(userId, oldSkuId);
+        if (Objects.isNull(oldInfo)) {
+            throw new BusinessException(CartResultCodeEnum.CART_ITEM_NOT_EXIST);
+        }
+
+        CartSkuRspDTO newSku = productRpcService.findCartSku(newSkuId);
+        checkSkuOnSale(newSku);
+        // 只能在同一 SPU 内换规格
+        if (!Objects.equals(oldInfo.getSpuId(), newSku.getSpuId())) {
+            throw new BusinessException(CartResultCodeEnum.SKU_NOT_SAME_SPU);
+        }
+
+        Long finalQuantity = changeCacheSku(userId, oldSkuId, newSku, System.currentTimeMillis());
+        if (Objects.isNull(finalQuantity) || finalQuantity < 0) {
+            throw new BusinessException(CartResultCodeEnum.CART_ITEM_NOT_EXIST);
+        }
+
+        log.info("用户 {} 修改购物车规格, {} -> {}, 数量: {}", userId, oldSkuId, newSkuId, finalQuantity);
+
+        // 旧行删掉，新行按最终数量落库
+        sendDelete(userId, oldSkuId);
+        sendUpsert(userId, newSkuId, newSku.getSpuId(), newSku.getStoreId(), finalQuantity.intValue());
+        return Result.success();
+    }
+
+    // ==================== Redis 读写 ====================
 
     /**
      * 读取购物车：缓存未命中时回源 DB 并回填
      */
     private List<CartItemCacheDTO> loadCart(Long userId) {
-        List<CartItemCacheDTO> items = listCache(userId);
+        List<CartItemCacheDTO> items = listCacheItems(userId);
         if (CollUtil.isNotEmpty(items)) {
             return items;
         }
@@ -305,87 +322,128 @@ public class CartServiceImpl implements CartService {
     }
 
     /**
-     * 查询整个购物车（按加购时间倒序），读到就续期
+     * 读 order ZSet 拿顺序，再按 skuId 一次性 HMGET info / attr / qty
      */
-    private List<CartItemCacheDTO> listCache(Long userId) {
-        String key = RedisKeyConstants.buildCartKey(userId);
-        Set<String> members = redisTemplate.opsForZSet().reverseRange(key, 0, -1);
-        if (members == null || members.isEmpty()) {
+    private List<CartItemCacheDTO> listCacheItems(Long userId) {
+        String orderKey = RedisKeyConstants.buildOrderKey(userId);
+        Set<ZSetOperations.TypedTuple<String>> tuples
+                = redisTemplate.opsForZSet().reverseRangeWithScores(orderKey, 0, -1);
+        if (tuples == null || tuples.isEmpty()) {
             return Collections.emptyList();
         }
-        renewCacheExpire(key, userId);
+        renewCacheExpire(userId);
 
-        List<CartItemCacheDTO> items = new ArrayList<>(members.size());
-        for (String member : members) {
-            CartItemCacheDTO item = parseCacheItem(member);
-            if (Objects.nonNull(item)) {
-                items.add(item);
-            }
+        List<String> skuIds = tuples.stream()
+                .map(ZSetOperations.TypedTuple::getValue)
+                .collect(Collectors.toList());
+        List<Object> infoValues = multiGetHash(RedisKeyConstants.buildInfoKey(userId), skuIds);
+        List<Object> attrValues = multiGetHash(RedisKeyConstants.buildAttrKey(userId), skuIds);
+        List<Object> qtyValues = multiGetHash(RedisKeyConstants.buildQtyKey(userId), skuIds);
+
+        List<CartItemCacheDTO> items = new ArrayList<>(tuples.size());
+        int index = 0;
+        for (ZSetOperations.TypedTuple<String> tuple : tuples) {
+            String skuIdStr = tuple.getValue();
+            CartItemInfoCacheDTO info = parseObject(valueAt(infoValues, index), CartItemInfoCacheDTO.class);
+            List<CartAttrCacheDTO> attrs = parseList(valueAt(attrValues, index));
+
+            items.add(CartItemCacheDTO.builder()
+                    .skuId(Long.valueOf(skuIdStr))
+                    .spuId(Objects.nonNull(info) ? info.getSpuId() : null)
+                    .storeId(Objects.nonNull(info) ? info.getStoreId() : null)
+                    .quantity(parseInt(valueAt(qtyValues, index)))
+                    .addTime(Objects.isNull(tuple.getScore()) ? null : tuple.getScore().longValue())
+                    .title(Objects.nonNull(info) ? info.getTitle() : null)
+                    .image(Objects.nonNull(info) ? info.getImage() : null)
+                    .specText(Objects.nonNull(info) ? info.getSpecText() : null)
+                    .price(Objects.nonNull(info) ? info.getPrice() : null)
+                    .skuStatus(Objects.nonNull(info) ? info.getSkuStatus() : null)
+                    .spuStatus(Objects.nonNull(info) ? info.getSpuStatus() : null)
+                    .attrs(attrs)
+                    .build());
+            index++;
         }
         return items;
     }
 
     /**
-     * 查询购物车中的某个 SKU
+     * 批量 HMGET（StringRedisTemplate 的 HashOperations 泛型在部分版本是 Object，
+     * 这里统一用原始类型规避版本差异，返回值仍按顺序对齐）
      */
-    private CartItemCacheDTO getCacheItem(Long userId, Long skuId) {
-        return listCache(userId).stream()
-                .filter(item -> Objects.equals(item.getSkuId(), skuId))
-                .findFirst()
-                .orElse(null);
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private List<Object> multiGetHash(String key, List<String> hashKeys) {
+        HashOperations rawHashOps = redisTemplate.opsForHash();
+        return rawHashOps.multiGet(key, hashKeys);
     }
 
     /**
-     * 加入购物车（数量累加），返回该 SKU 的最终数量
+     * 商品信息（info Hash）单独读取，批量查商品失败时也能降级
      */
-    private Long addCacheItem(Long userId, Long skuId, int delta, CartItemCacheDTO payload, long now) {
+    private CartItemInfoCacheDTO getCacheItemInfo(Long userId, Long skuId) {
+        Object value = redisTemplate.opsForHash().get(RedisKeyConstants.buildInfoKey(userId), String.valueOf(skuId));
+        return parseObject(value, CartItemInfoCacheDTO.class);
+    }
+
+
+    /**
+     * 加入购物车（数量累加），返回最终数量
+     */
+    private Long addCacheItem(Long userId, CartSkuRspDTO sku, int quantity, long now) {
         DefaultRedisScript<Long> script = Singleton.get(CART_ADD_LUA, () -> buildScript(CART_ADD_LUA));
-        return redisTemplate.execute(script,
-                Collections.singletonList(RedisKeyConstants.buildCartKey(userId)),
+        Long finalQuantity = redisTemplate.execute(script,
+                buildCartKeys(userId),
+                String.valueOf(sku.getSkuId()),
+                String.valueOf(quantity),
+                JSON.toJSONString(toInfoCacheDTO(sku)),
+                JSON.toJSONString(toAttrCacheDTOs(sku)),
+                String.valueOf(now),
+                String.valueOf(RedisKeyConstants.CART_CACHE_EXPIRE_SECONDS),
+                String.valueOf(MAX_QUANTITY));
+        return Objects.isNull(finalQuantity) ? (long) quantity : finalQuantity;
+    }
+
+    /**
+     * 覆盖修改数量（只动 qty 这一个 Hash 的单个字段）
+     */
+    private boolean setCacheQuantity(Long userId, Long skuId, int quantity) {
+        DefaultRedisScript<Long> script = Singleton.get(CART_SET_QUANTITY_LUA, () -> buildScript(CART_SET_QUANTITY_LUA));
+        Long result = redisTemplate.execute(script,
+                Collections.singletonList(RedisKeyConstants.buildQtyKey(userId)),
                 String.valueOf(skuId),
-                String.valueOf(delta),
-                JSON.toJSONString(payload),
+                String.valueOf(quantity),
+                String.valueOf(RedisKeyConstants.CART_CACHE_EXPIRE_SECONDS));
+        return Objects.nonNull(result) && result > 0;
+    }
+
+    private boolean deleteCacheItem(Long userId, Long skuId) {
+        DefaultRedisScript<Long> script = Singleton.get(CART_DELETE_LUA, () -> buildScript(CART_DELETE_LUA));
+        Long result = redisTemplate.execute(script, buildCartKeys(userId), String.valueOf(skuId));
+        return Objects.nonNull(result) && result > 0;
+    }
+
+    /**
+     * 改规格：同 SPU 内换 SKU，保留原数量与加购时间
+     */
+    private Long changeCacheSku(Long userId, Long oldSkuId, CartSkuRspDTO newSku, long now) {
+        DefaultRedisScript<Long> script = Singleton.get(CART_CHANGE_SKU_LUA, () -> buildScript(CART_CHANGE_SKU_LUA));
+        return redisTemplate.execute(script,
+                buildCartKeys(userId),
+                String.valueOf(oldSkuId),
+                String.valueOf(newSku.getSkuId()),
+                JSON.toJSONString(toInfoCacheDTO(newSku)),
+                JSON.toJSONString(toAttrCacheDTOs(newSku)),
                 String.valueOf(now),
                 String.valueOf(RedisKeyConstants.CART_CACHE_EXPIRE_SECONDS),
                 String.valueOf(MAX_QUANTITY));
     }
 
-    /**
-     * 覆盖修改数量
-     */
-    private boolean setCacheQuantity(Long userId, Long skuId, int quantity) {
-        DefaultRedisScript<Long> script = Singleton.get(CART_SET_QUANTITY_LUA, () -> buildScript(CART_SET_QUANTITY_LUA));
-        Long result = redisTemplate.execute(script,
-                Collections.singletonList(RedisKeyConstants.buildCartKey(userId)),
-                String.valueOf(skuId),
-                String.valueOf(quantity),
-                String.valueOf(RedisKeyConstants.CART_CACHE_EXPIRE_SECONDS));
-        return result > 0;
-    }
-
-    /**
-     * 删除某个 SKU
-     */
-    private boolean deleteCacheItem(Long userId, Long skuId) {
-        DefaultRedisScript<Long> script = Singleton.get(CART_DELETE_LUA, () -> buildScript(CART_DELETE_LUA));
-        Long result = redisTemplate.execute(script,
-                Collections.singletonList(RedisKeyConstants.buildCartKey(userId)),
-                String.valueOf(skuId),
-                String.valueOf(RedisKeyConstants.CART_CACHE_EXPIRE_SECONDS));
-        return result > 0;
-    }
-
-    /**
-     * 清空购物车
-     */
     private void clearCache(Long userId) {
-        redisTemplate.delete(RedisKeyConstants.buildCartKey(userId));
-        // 打上「已加载」标记，避免 MQ 还没落库时又从数据库把旧数据回填回来
+        redisTemplate.delete(buildCartKeys(userId));
         markCacheLoaded(userId);
     }
 
     /**
-     * 用数据库数据重建缓存
+     * 从 DB 回源重建缓存
      */
     private List<CartItemCacheDTO> rebuildCacheFromDb(Long userId) {
         List<CartDO> cartDOS = cartDOMapper.selectByUserId(userId);
@@ -405,39 +463,59 @@ public class CartServiceImpl implements CartService {
                     ? cartDO.getCreateTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
                     : System.currentTimeMillis();
 
+            CartItemInfoCacheDTO info = Objects.nonNull(sku)
+                    ? toInfoCacheDTO(sku)
+                    : CartItemInfoCacheDTO.builder()
+                    .spuId(cartDO.getSpuId())
+                    .storeId(cartDO.getStoreId())
+                    .build();
+
             items.add(CartItemCacheDTO.builder()
                     .skuId(cartDO.getSkuId())
-                    .spuId(Objects.nonNull(sku) ? sku.getSpuId() : cartDO.getSpuId())
-                    .storeId(Objects.nonNull(sku) ? sku.getStoreId() : cartDO.getStoreId())
+                    .spuId(info.getSpuId())
+                    .storeId(info.getStoreId())
                     .quantity(cartDO.getQuantity())
                     .addTime(addTime)
-                    .title(Objects.nonNull(sku) ? sku.getSpuTitle() : null)
-                    .image(Objects.nonNull(sku) ? firstNotBlank(sku.getSkuImage(), sku.getMainImage()) : null)
-                    .specText(Objects.nonNull(sku) ? sku.getSpecText() : null)
-                    .price(Objects.nonNull(sku) ? sku.getPrice() : null)
-                    .skuStatus(Objects.nonNull(sku) ? sku.getSkuStatus() : null)
-                    .spuStatus(Objects.nonNull(sku) ? sku.getSpuStatus() : null)
+                    .title(info.getTitle())
+                    .image(info.getImage())
+                    .specText(info.getSpecText())
+                    .price(info.getPrice())
+                    .skuStatus(info.getSkuStatus())
+                    .spuStatus(info.getSpuStatus())
+                    .attrs(Objects.nonNull(sku) ? toAttrCacheDTOs(sku) : Collections.emptyList())
                     .build());
         }
 
-        String key = RedisKeyConstants.buildCartKey(userId);
-        Set<ZSetOperations.TypedTuple<String>> tuples = new LinkedHashSet<>();
-        for (CartItemCacheDTO item : items) {
-            long score = Objects.isNull(item.getAddTime()) ? System.currentTimeMillis() : item.getAddTime();
-            tuples.add(ZSetOperations.TypedTuple.of(JSON.toJSONString(item), (double) score));
-        }
-        redisTemplate.opsForZSet().add(key, tuples);
+        // 重建时一次性写入 4 个结构
+        items.forEach(item -> {
+            String skuId = String.valueOf(item.getSkuId());
+            CartItemInfoCacheDTO info = CartItemInfoCacheDTO.builder()
+                    .spuId(item.getSpuId())
+                    .storeId(item.getStoreId())
+                    .title(item.getTitle())
+                    .image(item.getImage())
+                    .specText(item.getSpecText())
+                    .price(item.getPrice())
+                    .skuStatus(item.getSkuStatus())
+                    .spuStatus(item.getSpuStatus())
+                    .build();
+            redisTemplate.opsForHash().put(RedisKeyConstants.buildInfoKey(userId), skuId, JSON.toJSONString(info));
+            redisTemplate.opsForHash().put(RedisKeyConstants.buildAttrKey(userId), skuId,
+                    JSON.toJSONString(item.getAttrs()));
+            redisTemplate.opsForHash().put(RedisKeyConstants.buildQtyKey(userId), skuId,
+                    String.valueOf(item.getQuantity()));
+            redisTemplate.opsForZSet().add(RedisKeyConstants.buildOrderKey(userId), skuId,
+                    Objects.isNull(item.getAddTime()) ? System.currentTimeMillis() : item.getAddTime());
+        });
+        renewCacheExpire(userId);
         markCacheLoaded(userId);
 
         log.info("==> 购物车缓存回源重建完成, userId: {}, size: {}", userId, items.size());
         return items;
     }
 
-    /**
-     * 是否已经从数据库加载过（含「清空」）
-     */
     private boolean isCacheLoaded(Long userId) {
-        return redisTemplate.hasKey(RedisKeyConstants.buildLoadedKey(userId));
+        return Boolean.TRUE.equals(redisTemplate.hasKey(RedisKeyConstants.buildLoadedKey(userId)));
     }
 
     private void markCacheLoaded(Long userId) {
@@ -446,37 +524,91 @@ public class CartServiceImpl implements CartService {
     }
 
     /**
-     * 读到购物车时给购物车 key 和标记 key 一起续期
+     * 读购物车时给 4 个 key + 标记一起续期
      */
-    private void renewCacheExpire(String cartKey, Long userId) {
+    private void renewCacheExpire(Long userId) {
         Duration expire = Duration.ofSeconds(RedisKeyConstants.CART_CACHE_EXPIRE_SECONDS);
-        redisTemplate.expire(cartKey, expire);
-        String loadedKey = RedisKeyConstants.buildLoadedKey(userId);
-        if (redisTemplate.hasKey(loadedKey)) {
-            redisTemplate.expire(loadedKey, expire);
+        redisTemplate.expire(RedisKeyConstants.buildOrderKey(userId), expire);
+        redisTemplate.expire(RedisKeyConstants.buildInfoKey(userId), expire);
+        redisTemplate.expire(RedisKeyConstants.buildAttrKey(userId), expire);
+        redisTemplate.expire(RedisKeyConstants.buildQtyKey(userId), expire);
+        if (isCacheLoaded(userId)) {
+            redisTemplate.expire(RedisKeyConstants.buildLoadedKey(userId), expire);
         }
     }
 
-    private CartItemCacheDTO parseCacheItem(String member) {
-        if (StringUtils.isBlank(member)) {
-            return null;
-        }
-        try {
-            return JSON.parseObject(member, CartItemCacheDTO.class);
-        } catch (Exception e) {
-            log.error("==> 解析购物车缓存失败, member: {}", member, e);
-            return null;
-        }
+    private List<String> buildCartKeys(Long userId) {
+        return List.of(
+                RedisKeyConstants.buildOrderKey(userId),
+                RedisKeyConstants.buildInfoKey(userId),
+                RedisKeyConstants.buildAttrKey(userId),
+                RedisKeyConstants.buildQtyKey(userId));
     }
 
-    private DefaultRedisScript<Long> buildScript(String path) {
-        DefaultRedisScript<Long> script = new DefaultRedisScript<>();
-        script.setScriptSource(new ResourceScriptSource(new ClassPathResource(path)));
-        script.setResultType(Long.class);
-        return script;
+    // ==================== MQ ====================
+
+    private void sendUpsert(Long userId, Long skuId, Long spuId, Long storeId, int quantity) {
+        cartMqProducer.send(CartOperateMqDTO.builder()
+                .userId(userId)
+                .operateType(CartOperateTypeEnum.UPSERT.getCode())
+                .skuId(skuId)
+                .spuId(spuId)
+                .storeId(storeId)
+                .quantity(quantity)
+                .opTime(System.currentTimeMillis())
+                .build());
     }
 
-    // ==================== 其它 ====================
+    private void sendDelete(Long userId, Long skuId) {
+        cartMqProducer.send(CartOperateMqDTO.builder()
+                .userId(userId)
+                .operateType(CartOperateTypeEnum.DELETE.getCode())
+                .skuId(skuId)
+                .opTime(System.currentTimeMillis())
+                .build());
+    }
+
+    // ==================== 转换 / 工具 ====================
+
+    private CartItemInfoCacheDTO toInfoCacheDTO(CartSkuRspDTO sku) {
+        return CartItemInfoCacheDTO.builder()
+                .spuId(sku.getSpuId())
+                .storeId(sku.getStoreId())
+                .title(sku.getSpuTitle())
+                .image(firstNotBlank(sku.getSkuImage(), sku.getMainImage()))
+                .specText(sku.getSpecText())
+                .price(sku.getPrice())
+                .skuStatus(sku.getSkuStatus())
+                .spuStatus(sku.getSpuStatus())
+                .build();
+    }
+
+    private List<CartAttrCacheDTO> toAttrCacheDTOs(CartSkuRspDTO sku) {
+        if (CollUtil.isEmpty(sku.getAttrs())) {
+            return Collections.emptyList();
+        }
+        return sku.getAttrs().stream()
+                .map(attr -> CartAttrCacheDTO.builder()
+                        .attrId(attr.getAttrId())
+                        .attrValId(attr.getAttrValId())
+                        .build())
+                .collect(Collectors.toList());
+    }
+
+
+    /**
+     * 商品必须存在且已上架
+     */
+    private void checkSkuOnSale(CartSkuRspDTO sku) {
+        if (Objects.isNull(sku) || Boolean.TRUE.equals(sku.getSkuDeleted())
+                || Boolean.TRUE.equals(sku.getSpuDeleted())) {
+            throw new BusinessException(CartResultCodeEnum.SKU_NOT_EXIST);
+        }
+        if (!Objects.equals(sku.getSkuStatus(), STATUS_ON_SALE)
+                || !Objects.equals(sku.getSpuStatus(), STATUS_ON_SALE)) {
+            throw new BusinessException(CartResultCodeEnum.SKU_OFF_SALE);
+        }
+    }
 
     /**
      * 商品被删除、下架时视为失效；已售罄仍展示但标记为不可购买
@@ -505,6 +637,53 @@ public class CartServiceImpl implements CartService {
 
     private String firstNotBlank(String first, String second) {
         return Objects.nonNull(first) && !first.isEmpty() ? first : second;
+    }
+
+    private Object valueAt(List<Object> values, int index) {
+        return Objects.isNull(values) || index >= values.size() ? null : values.get(index);
+    }
+
+    private Integer parseInt(Object value) {
+        if (Objects.isNull(value)) {
+            return 0;
+        }
+        try {
+            return Integer.valueOf(String.valueOf(value));
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    private <T> T parseObject(Object value, Class<T> clazz) {
+        if (Objects.isNull(value) || StringUtils.isBlank(String.valueOf(value))) {
+            return null;
+        }
+        try {
+            return JSON.parseObject(String.valueOf(value), clazz);
+        } catch (Exception e) {
+            log.error("==> 解析购物车缓存失败, value: {}", value, e);
+            return null;
+        }
+    }
+
+    private List<CartAttrCacheDTO> parseList(Object value) {
+        if (Objects.isNull(value) || StringUtils.isBlank(String.valueOf(value))) {
+            return Collections.emptyList();
+        }
+        try {
+            List<CartAttrCacheDTO> list = JSON.parseArray(String.valueOf(value), CartAttrCacheDTO.class);
+            return Objects.isNull(list) ? Collections.emptyList() : list;
+        } catch (Exception e) {
+            log.error("==> 解析购物车规格缓存失败, value: {}", value, e);
+            return Collections.emptyList();
+        }
+    }
+
+    private DefaultRedisScript<Long> buildScript(String path) {
+        DefaultRedisScript<Long> script = new DefaultRedisScript<>();
+        script.setScriptSource(new ResourceScriptSource(new ClassPathResource(path)));
+        script.setResultType(Long.class);
+        return script;
     }
 
     private FindCartRspVO emptyCart() {
