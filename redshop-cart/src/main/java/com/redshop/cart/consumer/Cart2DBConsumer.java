@@ -18,13 +18,14 @@ import java.util.Objects;
  * 购物车异步落库消费者
  * <p>
  * 消息里带的是「操作后的最终数量」，落库直接覆盖，不累加，因此重复消费、乱序都不会算错。
+ * 消费失败抛异常交给 RocketMQ 重试，重试耗尽进入死信队列（由 CartDlqConsumer 记录告警日志）。
  *
  * @author Jason Feng
  * @since 2026-11-29 20:22
  */
 @Slf4j
 @Component
-@RocketMQMessageListener(consumerGroup = "redshop_group_" + MQConstants.TOPIC_CART_OPERATE_2_DB,
+@RocketMQMessageListener(consumerGroup = MQConstants.CONSUMER_GROUP_CART_2_DB,
         topic = MQConstants.TOPIC_CART_OPERATE_2_DB)
 public class Cart2DBConsumer implements RocketMQListener<String> {
 
@@ -76,7 +77,7 @@ public class Cart2DBConsumer implements RocketMQListener<String> {
             }
         } catch (Exception e) {
             log.error("## 购物车落库失败, body: {}", body, e);
-            // 抛出异常让 RocketMQ 重试
+            // 抛出异常让 RocketMQ 重试，重试耗尽后进入死信队列
             throw e;
         }
     }
