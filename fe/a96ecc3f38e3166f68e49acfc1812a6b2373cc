@@ -1,0 +1,84 @@
+redshop-cart/src/main/java/com/redshop/cart/constant/MQConstants.java
+  b67b4700cc4fb4a3 15-25
+redshop-cart/src/main/java/com/redshop/cart/consumer/CartDlqConsumer.java
+  b67b4700cc4fb4a3 1-29
+redshop-cart/src/main/java/com/redshop/cart/consumer/Cart2DBConsumer.java
+  b67b4700cc4fb4a3 21,28,80
+redshop-cart/src/main/java/com/redshop/cart/mq/CartMqProducer.java
+  b67b4700cc4fb4a3 5-6,8,18-23,27-32,41-50,53-64,72-78,85-87,92-94,98-101,103-159,162-165
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.1.0",
+  "base_commit_sha": "fea96ecc3f38e3166f68e49acfc1812a6b2373cc",
+  "prompts": {
+    "b67b4700cc4fb4a3": {
+      "agent_id": {
+        "tool": "trae",
+        "id": "6b0ce269617e1cb553f3c595",
+        "model": "unknown"
+      },
+      "human_author": "Jannish <Js.Nat.Feng@gmail.com>",
+      "messages": [],
+      "total_additions": 376,
+      "total_deletions": 147,
+      "accepted_lines": 279,
+      "overriden_lines": 0
+    }
+  },
+  "commit_stats": {
+    "git_diff_added_lines": 160,
+    "git_diff_deleted_lines": 7,
+    "ai_additions": 158,
+    "ai_accepted": 158,
+    "BYMC": 0,
+    "mixed_additions": 0,
+    "BYAC": 158,
+    "BYRC": 0,
+    "per_file": {
+      "redshop-cart/src/main/java/com/redshop/cart/constant/MQConstants.java": {
+        "BYMC": [],
+        "BYAC": [
+          "15-25"
+        ],
+        "BYRC": []
+      },
+      "redshop-cart/src/main/java/com/redshop/cart/consumer/Cart2DBConsumer.java": {
+        "BYMC": [],
+        "BYAC": [
+          "21",
+          "28",
+          "80"
+        ],
+        "BYRC": []
+      },
+      "redshop-cart/src/main/java/com/redshop/cart/consumer/CartDlqConsumer.java": {
+        "BYMC": [],
+        "BYAC": [
+          "1-29"
+        ],
+        "BYRC": []
+      },
+      "redshop-cart/src/main/java/com/redshop/cart/mq/CartMqProducer.java": {
+        "BYMC": [],
+        "BYAC": [
+          "5-6",
+          "8",
+          "18-23",
+          "27-32",
+          "41-50",
+          "53-64",
+          "72-78",
+          "85-87",
+          "92-94",
+          "98-101",
+          "103-159",
+          "162-165"
+        ],
+        "BYRC": []
+      }
+    }
+  },
+  "commit_timestamp": 1796029384,
+  "requirement_id": ""
+}
