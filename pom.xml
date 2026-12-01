@@ -28,6 +28,7 @@
         <module>redshop-cart</module>
         <module>redshop-product</module>
         <module>redshop-store</module>
+        <module>redshop-order</module>
     </modules>
 
     <properties>
@@ -86,6 +87,9 @@
         <rocketmq-client.version>4.9.4</rocketmq-client.version>
         <!-- Redisson 版本 -->
         <redisson.version>3.52.0</redisson.version>
+        <!-- Squrriel 版本 -->
+        <squirrel.version>0.3.10</squirrel.version>
+
     </properties>
 
     <dependencyManagement>
@@ -359,6 +363,13 @@
                 <groupId>org.redisson</groupId>
                 <artifactId>redisson-spring-boot-starter</artifactId>
                 <version>${redisson.version}</version>
+            </dependency>
+
+            <!-- Squirrel -->
+            <dependency>
+                <groupId>org.squirrelframework</groupId>
+                <artifactId>squirrel-foundation</artifactId>
+                <version>${squirrel.version}</version>
             </dependency>
 
         </dependencies>
