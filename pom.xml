@@ -29,6 +29,7 @@
         <module>redshop-product</module>
         <module>redshop-store</module>
         <module>redshop-order</module>
+        <module>redshop-inventory</module>
     </modules>
 
     <properties>

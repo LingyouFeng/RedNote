@@ -67,6 +67,13 @@ spring:
             - Path=/cart/**
           filters:
             - StripPrefix=1
+        # 库存服务
+        - id: inventory
+          uri: lb://redshop-inventory
+          predicates:
+            - Path=/inventory/**
+          filters:
+            - StripPrefix=1
   data:
     redis:
       database: 0 # Redis 数据库索引（默认为 0）
