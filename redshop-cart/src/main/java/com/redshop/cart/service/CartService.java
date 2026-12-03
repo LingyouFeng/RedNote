@@ -7,6 +7,8 @@ import com.redshop.cart.model.vo.FindCartRspVO;
 import com.redshop.cart.model.vo.UpdateCartQuantityReqVO;
 import com.redshop.cart.model.vo.UpdateCartSkuReqVO;
 
+import java.util.List;
+
 /**
  * 购物车服务
  *
@@ -70,4 +72,13 @@ public interface CartService {
      * @return 响应结果
      */
     Result<?> updateCartSku(UpdateCartSkuReqVO reqVO);
+
+    /**
+     * 下单成功后清理已购商品（MQ 消费调用，userId 由消息带入，不依赖登录上下文）
+     *
+     * @param userId 用户 ID
+     * @param skuIds 已下单的 SKU 集合
+     * @return 实际清理的条数
+     */
+    int clearBySkuIds(Long userId, List<Long> skuIds);
 }

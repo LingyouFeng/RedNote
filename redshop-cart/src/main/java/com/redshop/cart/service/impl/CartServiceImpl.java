@@ -15,18 +15,11 @@ import com.redshop.cart.model.dto.CartAttrCacheDTO;
 import com.redshop.cart.model.dto.CartItemCacheDTO;
 import com.redshop.cart.model.dto.CartItemInfoCacheDTO;
 import com.redshop.cart.model.dto.CartOperateMqDTO;
-import com.redshop.cart.model.vo.AddCartReqVO;
-import com.redshop.cart.model.vo.CartItemRspVO;
-import com.redshop.cart.model.vo.CartStoreGroupRspVO;
-import com.redshop.cart.model.vo.DeleteCartReqVO;
-import com.redshop.cart.model.vo.FindCartRspVO;
-import com.redshop.cart.model.vo.UpdateCartQuantityReqVO;
-import com.redshop.cart.model.vo.UpdateCartSkuReqVO;
+import com.redshop.cart.model.vo.*;
 import com.redshop.cart.mq.CartMqProducer;
 import com.redshop.cart.rpc.ProductRpcService;
 import com.redshop.cart.rpc.StoreRpcService;
 import com.redshop.cart.service.CartService;
-import com.redshop.product.api.dto.resp.CartSkuAttrDTO;
 import com.redshop.product.api.dto.resp.CartSkuRspDTO;
 import com.redshop.store.api.dto.resp.FindStoreRspDTO;
 import jakarta.annotation.Resource;
@@ -43,13 +36,7 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.ZoneId;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
-import java.util.TreeMap;
+import java.util.*;
 import java.util.stream.Collectors;
 
 /**
@@ -247,6 +234,22 @@ public class CartServiceImpl implements CartService {
     }
 
     @Override
+    public int clearBySkuIds(Long userId, List<Long> skuIds) {
+        if (Objects.isNull(userId) || CollUtil.isEmpty(skuIds)) {
+            return 0;
+        }
+        int removed = 0;
+        for (Long skuId : skuIds.stream().filter(Objects::nonNull).distinct().toList()) {
+            if (deleteCacheItem(userId, skuId)) {
+                removed++;
+                sendDelete(userId, skuId);
+            }
+        }
+        log.info("==> 下单后清理购物车, userId: {}, skuIds: {}, removed: {}", userId, skuIds, removed);
+        return removed;
+    }
+
+    @Override
     public Result<?> clearCart() {
         Long userId = getCurrentUserId();
 
@@ -412,13 +415,13 @@ public class CartServiceImpl implements CartService {
                 String.valueOf(skuId),
                 String.valueOf(quantity),
                 String.valueOf(RedisKeyConstants.CART_CACHE_EXPIRE_SECONDS));
-        return Objects.nonNull(result) && result > 0;
+        return result > 0;
     }
 
     private boolean deleteCacheItem(Long userId, Long skuId) {
         DefaultRedisScript<Long> script = Singleton.get(CART_DELETE_LUA, () -> buildScript(CART_DELETE_LUA));
         Long result = redisTemplate.execute(script, buildCartKeys(userId), String.valueOf(skuId));
-        return Objects.nonNull(result) && result > 0;
+        return result > 0;
     }
 
     /**

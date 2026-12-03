@@ -18,7 +18,7 @@ import org.springframework.stereotype.Component;
  */
 @Slf4j
 @Component
-@RocketMQMessageListener(consumerGroup = MQConstants.CONSUMER_GROUP_CART_2_DB + "_dlq",
+@RocketMQMessageListener(consumerGroup = MQConstants.CONSUMER_GROUP_DLQ_CART_2_DB,
         topic = MQConstants.DLQ_TOPIC_CART_2_DB)
 public class CartDlqConsumer implements RocketMQListener<String> {
 
