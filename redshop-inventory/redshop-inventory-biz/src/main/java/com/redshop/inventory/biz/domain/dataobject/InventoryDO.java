@@ -31,8 +31,6 @@ public class InventoryDO {
 
     private Integer soldStock;
 
-    private Integer lockVersion;
-
     private Integer isDeleted;
 
     private LocalDateTime createTime;

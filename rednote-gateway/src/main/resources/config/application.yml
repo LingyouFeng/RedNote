@@ -72,6 +72,11 @@ spring:
           uri: lb://redshop-inventory
           predicates:
             - Path=/inventory/**
+        # 订单服务
+        - id: order
+          uri: lb://redshop-order
+          predicates:
+            - Path=/order/**
           filters:
             - StripPrefix=1
   data:

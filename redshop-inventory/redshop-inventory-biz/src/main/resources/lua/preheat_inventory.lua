@@ -2,7 +2,7 @@
 -- ARGV[1] = totalBuckets   总桶数
 -- ARGV[2] = totalAmount    总数量
 -- ARGV[3] = ttlSeconds     可选，0/不传表示不过期
--- 返回：-1 = 已预热过（未做任何写入）；1 = 分配成功
+-- 返回：1 = 分配成功
 
 local baseKey = KEYS[1]
 local buckets = tonumber(ARGV[1])
@@ -20,21 +20,13 @@ if ttl and ttl < 0 then
     return redis.error_reply("ERR ttl must be >= 0")
 end
 
-local unpack = unpack or table.unpack
-
 -- 构造所有桶 key
 local keys = {}
 for i = 1, buckets do
     keys[i] = baseKey .. ":" .. i
 end
 
--- 第一遍：只读检查，任一桶已存在即视为已预热，直接返回 -1（零写入）
-local existsCount = redis.call("EXISTS", unpack(keys))
-if existsCount > 0 then
-    return -1
-end
-
--- 第二遍：确认未预热，执行均分写入
+-- 执行均分写入
 local base = math.floor(total / buckets)
 local rem = total % buckets
 

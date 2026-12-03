@@ -9,7 +9,6 @@
         <result column="available_stock" jdbcType="INTEGER" property="availableStock"/>
         <result column="locked_stock" jdbcType="INTEGER" property="lockedStock"/>
         <result column="sold_stock" jdbcType="INTEGER" property="soldStock"/>
-        <result column="lock_version" jdbcType="INTEGER" property="lockVersion"/>
         <result column="is_deleted" jdbcType="TINYINT" property="isDeleted"/>
         <result column="create_time" jdbcType="TIMESTAMP" property="createTime"/>
         <result column="update_time" jdbcType="TIMESTAMP" property="updateTime"/>
@@ -17,16 +16,9 @@
 
     <sql id="Base_Column_List">
         id
-        , sku_id, total_stock, available_stock, locked_stock, sold_stock, lock_version,
-    is_deleted, create_time, update_time
+        , sku_id, total_stock, available_stock, locked_stock, sold_stock,
+        is_deleted, create_time, update_time
     </sql>
-
-    <select id="selectByPrimaryKey" parameterType="java.lang.Long" resultMap="BaseResultMap">
-        select
-        <include refid="Base_Column_List"/>
-        from inventory
-        where id = #{id,jdbcType=BIGINT}
-    </select>
 
     <select id="selectBySkuId" parameterType="java.lang.Long" resultMap="BaseResultMap">
         select
@@ -35,136 +27,47 @@
         where sku_id = #{skuId,jdbcType=BIGINT}
     </select>
 
-    <delete id="deleteByPrimaryKey" parameterType="java.lang.Long">
-        delete
-        from inventory
-        where id = #{id,jdbcType=BIGINT}
-    </delete>
-
-    <insert id="insert" parameterType="com.redshop.inventory.biz.domain.dataobject.InventoryDO">
-        insert into inventory (id, sku_id, total_stock,
-                               available_stock, locked_stock, sold_stock,
-                               lock_version, is_deleted, create_time,
-                               update_time)
-        values (#{id,jdbcType=BIGINT}, #{skuId,jdbcType=BIGINT}, #{totalStock,jdbcType=INTEGER},
-                #{availableStock,jdbcType=INTEGER}, #{lockedStock,jdbcType=INTEGER}, #{soldStock,jdbcType=INTEGER},
-                #{lockVersion,jdbcType=INTEGER}, #{isDeleted,jdbcType=TINYINT}, #{createTime,jdbcType=TIMESTAMP},
-                #{updateTime,jdbcType=TIMESTAMP})
-    </insert>
-
-    <insert id="insertSelective" parameterType="com.redshop.inventory.biz.domain.dataobject.InventoryDO">
-        insert into inventory
-        <trim prefix="(" suffix=")" suffixOverrides=",">
-            <if test="id != null">
-                id,
-            </if>
-            <if test="skuId != null">
-                sku_id,
-            </if>
-            <if test="totalStock != null">
-                total_stock,
-            </if>
-            <if test="availableStock != null">
-                available_stock,
-            </if>
-            <if test="lockedStock != null">
-                locked_stock,
-            </if>
-            <if test="soldStock != null">
-                sold_stock,
-            </if>
-            <if test="lockVersion != null">
-                lock_version,
-            </if>
-            <if test="isDeleted != null">
-                is_deleted,
-            </if>
-            <if test="createTime != null">
-                create_time,
-            </if>
-            <if test="updateTime != null">
-                update_time,
-            </if>
-        </trim>
-        <trim prefix="values (" suffix=")" suffixOverrides=",">
-            <if test="id != null">
-                #{id,jdbcType=BIGINT},
-            </if>
-            <if test="skuId != null">
-                #{skuId,jdbcType=BIGINT},
-            </if>
-            <if test="totalStock != null">
-                #{totalStock,jdbcType=INTEGER},
-            </if>
-            <if test="availableStock != null">
-                #{availableStock,jdbcType=INTEGER},
-            </if>
-            <if test="lockedStock != null">
-                #{lockedStock,jdbcType=INTEGER},
-            </if>
-            <if test="soldStock != null">
-                #{soldStock,jdbcType=INTEGER},
-            </if>
-            <if test="lockVersion != null">
-                #{lockVersion,jdbcType=INTEGER},
-            </if>
-            <if test="isDeleted != null">
-                #{isDeleted,jdbcType=TINYINT},
-            </if>
-            <if test="createTime != null">
-                #{createTime,jdbcType=TIMESTAMP},
-            </if>
-            <if test="updateTime != null">
-                #{updateTime,jdbcType=TIMESTAMP},
-            </if>
-        </trim>
-    </insert>
-
-    <update id="updateByPrimaryKeySelective" parameterType="com.redshop.inventory.biz.domain.dataobject.InventoryDO">
+    <!-- 预扣落库：可售 -> 占用；可售不足时影响行数为 0，调用方据此判断 -->
+    <update id="deductStock">
         update inventory
-        <set>
-            <if test="skuId != null">
-                sku_id = #{skuId,jdbcType=BIGINT},
-            </if>
-            <if test="totalStock != null">
-                total_stock = #{totalStock,jdbcType=INTEGER},
-            </if>
-            <if test="availableStock != null">
-                available_stock = #{availableStock,jdbcType=INTEGER},
-            </if>
-            <if test="lockedStock != null">
-                locked_stock = #{lockedStock,jdbcType=INTEGER},
-            </if>
-            <if test="soldStock != null">
-                sold_stock = #{soldStock,jdbcType=INTEGER},
-            </if>
-            <if test="lockVersion != null">
-                lock_version = #{lockVersion,jdbcType=INTEGER},
-            </if>
-            <if test="isDeleted != null">
-                is_deleted = #{isDeleted,jdbcType=TINYINT},
-            </if>
-            <if test="createTime != null">
-                create_time = #{createTime,jdbcType=TIMESTAMP},
-            </if>
-            <if test="updateTime != null">
-                update_time = #{updateTime,jdbcType=TIMESTAMP},
-            </if>
-        </set>
-        where id = #{id,jdbcType=BIGINT}
+        set available_stock = available_stock - #{quantity,jdbcType=INTEGER},
+            locked_stock    = locked_stock + #{quantity,jdbcType=INTEGER},
+            update_time     = now()
+        where sku_id = #{skuId,jdbcType=BIGINT}
+          and is_deleted = 0
+          and available_stock >= #{quantity,jdbcType=INTEGER}
     </update>
 
-    <update id="updateByPrimaryKey" parameterType="com.redshop.inventory.biz.domain.dataobject.InventoryDO">
+    <!-- 支付确认：占用 -> 已售 -->
+    <update id="confirmStock">
         update inventory
-        set sku_id          = #{skuId,jdbcType=BIGINT},
-            total_stock     = #{totalStock,jdbcType=INTEGER},
-            available_stock = #{availableStock,jdbcType=INTEGER},
-            locked_stock    = #{lockedStock,jdbcType=INTEGER},
-            sold_stock      = #{soldStock,jdbcType=INTEGER},
-            lock_version    = #{lockVersion,jdbcType=INTEGER},
-            is_deleted      = #{isDeleted,jdbcType=TINYINT},
-            create_time     = #{createTime,jdbcType=TIMESTAMP},
-            update_time     = #{updateTime,jdbcType=TIMESTAMP}
-        where id = #{id,jdbcType=BIGINT}
+        set locked_stock = locked_stock - #{quantity,jdbcType=INTEGER},
+            sold_stock   = sold_stock + #{quantity,jdbcType=INTEGER},
+            update_time  = now()
+        where sku_id = #{skuId,jdbcType=BIGINT}
+          and is_deleted = 0
+          and locked_stock >= #{quantity,jdbcType=INTEGER}
+    </update>
+
+    <!-- 取消/超时回滚：占用 -> 可售 -->
+    <update id="rollbackStock">
+        update inventory
+        set locked_stock    = locked_stock - #{quantity,jdbcType=INTEGER},
+            available_stock = available_stock + #{quantity,jdbcType=INTEGER},
+            update_time     = now()
+        where sku_id = #{skuId,jdbcType=BIGINT}
+          and is_deleted = 0
+          and locked_stock >= #{quantity,jdbcType=INTEGER}
+    </update>
+
+    <!-- 退款回滚：已售 -> 可售 -->
+    <update id="refundStock">
+        update inventory
+        set sold_stock      = sold_stock - #{quantity,jdbcType=INTEGER},
+            available_stock = available_stock + #{quantity,jdbcType=INTEGER},
+            update_time     = now()
+        where sku_id = #{skuId,jdbcType=BIGINT}
+          and is_deleted = 0
+          and sold_stock >= #{quantity,jdbcType=INTEGER}
     </update>
 </mapper>

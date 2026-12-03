@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.redshop.inventory.biz.domain.mapper.InventoryOperateLogDOMapper">
+
+    <insert id="insertIgnore" parameterType="com.redshop.inventory.biz.domain.dataobject.InventoryOperateLogDO"
+            useGeneratedKeys="true" keyProperty="id">
+        insert ignore into `inventory_operate_log`
+        (biz_type, biz_no, sku_id, quantity, before_stock, after_stock, status, remark, create_time, update_time)
+        values (#{bizType}, #{bizNo}, #{skuId}, #{quantity}, #{beforeStock}, #{afterStock},
+                #{status}, #{remark}, now(), now())
+    </insert>
+
+    <update id="updateStatus">
+        update `inventory_operate_log`
+        set `status`    = #{status},
+            remark      = #{remark},
+            update_time = now()
+        where id = #{id}
+    </update>
+
+    <select id="selectByUnique" resultType="com.redshop.inventory.biz.domain.dataobject.InventoryOperateLogDO">
+        select id, biz_type as bizType, biz_no as bizNo, sku_id as skuId, quantity,
+               before_stock as beforeStock, after_stock as afterStock, status, remark,
+               create_time as createTime, update_time as updateTime
+        from `inventory_operate_log`
+        where biz_no = #{bizNo}
+          and sku_id = #{skuId}
+          and biz_type = #{bizType}
+    </select>
+</mapper>

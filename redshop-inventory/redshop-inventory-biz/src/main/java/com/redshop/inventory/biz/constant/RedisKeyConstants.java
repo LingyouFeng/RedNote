@@ -11,6 +11,11 @@ public class RedisKeyConstants {
     public static final String INVENTORY_SKU_BUCKET_KEY = "inventory:{skuId}:bucket";
 
     /**
+     * SKU 已售数量与余量状态缓存（商品详情页高频读）
+     */
+    public static final String INVENTORY_SKU_SOLD_KEY = "inventory:{skuId}:sold";
+
+    /**
      * 库存缓存过期时间（秒）：30 天
      */
     public static final long INVENTORY_SKU_BUCKET_EXPIRE_SECONDS = 30 * 24 * 60 * 60;
@@ -20,5 +25,12 @@ public class RedisKeyConstants {
      */
     public static String buildInventorySkuBucketKey(Long skuId) {
         return INVENTORY_SKU_BUCKET_KEY.replace("{skuId}", String.valueOf(skuId));
+    }
+
+    /**
+     * 构建 SKU 已售数量缓存 key
+     */
+    public static String buildInventorySkuSoldKey(Long skuId) {
+        return INVENTORY_SKU_SOLD_KEY.replace("{skuId}", String.valueOf(skuId));
     }
 }
