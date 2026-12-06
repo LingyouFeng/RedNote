@@ -13,20 +13,16 @@ import lombok.Getter;
 @AllArgsConstructor
 public enum OrderStatusEnum {
 
-    NULL(0, "未知"),
     CREATED(1, "已创建"),
-    CONFIRM(2, "已确认"),
-    PAID(3, "已支付"),
-    FULFILL(4, "已履约"),
-    OUT_STOCK(5, "出库"),
-    DELIVERY(6, "配送中"),
-    SIGNED(7, "已签收"),
-    CANCELLED(8, "已取消"),
-    REFUSED(9, "已拒收"),
-    TIME_OUT(10, "已超时"),
-    FINISH(11, "已完成"),
-    REFUND(12, "已退费"),
-    INVALID(127, "无效订单");
+    PAID(2, "已支付"),
+    DELIVERY(3, "已发货"),
+    SIGNED(4, "已签收"),
+    CANCELLED(5, "已取消"),
+    REFUSED(6, "已拒收"),
+    TIME_OUT(7, "已超时"),
+    FINISH(8, "已完成"),
+    REFUND(9, "已退费"),
+    ;
 
     private final Integer code;
 
@@ -39,13 +35,13 @@ public enum OrderStatusEnum {
 
     public static OrderStatusEnum fromCode(Integer orderStatus) {
         if (orderStatus == null) {
-            return NULL;
+            return null;
         }
         for (OrderStatusEnum orderStatusEnum : OrderStatusEnum.values()) {
             if (orderStatusEnum.getCode().equals(orderStatus)) {
                 return orderStatusEnum;
             }
         }
-        return NULL;
+        return null;
     }
 }

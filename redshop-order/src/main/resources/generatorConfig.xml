@@ -44,8 +44,24 @@
         <javaClientGenerator type="XMLMAPPER" targetPackage="com.redshop.order.domain.mapper"
                              targetProject="src/main/java"/>
 
-        <!-- 需要生成的表-实体类 -->
-        <table tableName="trade_order_snapshot" domainObjectName="TradeOrderSnapshotDO"
+        <!--
+            需要生成的表-实体类
+            注意：本项目订单的 Mapper XML 已经手写了业务查询（CAS 更新、批量插入等），
+            直接重跑生成器会覆盖这些手写语句，仅建议在新环境初始化时使用。
+        -->
+        <table tableName="trade_order" domainObjectName="TradeOrderDO"
+               enableCountByExample="false"
+               enableUpdateByExample="false"
+               enableDeleteByExample="false"
+               enableSelectByExample="false"
+               selectByExampleQueryId="false"/>
+        <table tableName="trade_order_item" domainObjectName="TradeOrderItemDO"
+               enableCountByExample="false"
+               enableUpdateByExample="false"
+               enableDeleteByExample="false"
+               enableSelectByExample="false"
+               selectByExampleQueryId="false"/>
+        <table tableName="order_submit_log" domainObjectName="OrderSubmitLogDO"
                enableCountByExample="false"
                enableUpdateByExample="false"
                enableDeleteByExample="false"

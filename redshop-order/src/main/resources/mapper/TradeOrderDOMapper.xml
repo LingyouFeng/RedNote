@@ -4,360 +4,126 @@
 
     <resultMap id="BaseResultMap" type="com.redshop.order.domain.dataobject.TradeOrderDO">
         <id column="id" jdbcType="BIGINT" property="id"/>
-        <result column="biz_identifier" jdbcType="VARCHAR" property="bizIdentifier"/>
         <result column="order_id" jdbcType="BIGINT" property="orderId"/>
+        <result column="trade_no" jdbcType="VARCHAR" property="tradeNo"/>
         <result column="buyer_id" jdbcType="BIGINT" property="buyerId"/>
-        <result column="seller_id" jdbcType="BIGINT" property="sellerId"/>
+        <result column="store_id" jdbcType="BIGINT" property="storeId"/>
+        <result column="store_name" jdbcType="VARCHAR" property="storeName"/>
         <result column="order_status" jdbcType="TINYINT" property="orderStatus"/>
-        <result column="close_type" jdbcType="TINYINT" property="closeType"/>
-        <result column="sku_id" jdbcType="BIGINT" property="skuId"/>
-        <result column="sku_name" jdbcType="VARCHAR" property="skuName"/>
-        <result column="sku_main_url" jdbcType="VARCHAR" property="skuMainUrl"/>
-        <result column="sku_price" jdbcType="DECIMAL" property="skuPrice"/>
-        <result column="sku_count" jdbcType="SMALLINT" property="skuCount"/>
-        <result column="coupon_id" jdbcType="BIGINT" property="couponId"/>
-        <result column="coupon_name" jdbcType="VARCHAR" property="couponName"/>
-        <result column="order_amount" jdbcType="DECIMAL" property="orderAmount"/>
+        <result column="item_count" jdbcType="INTEGER" property="itemCount"/>
+        <result column="total_amount" jdbcType="DECIMAL" property="totalAmount"/>
         <result column="pay_amount" jdbcType="DECIMAL" property="payAmount"/>
         <result column="pay_type" jdbcType="TINYINT" property="payType"/>
         <result column="pay_time" jdbcType="TIMESTAMP" property="payTime"/>
         <result column="pay_trade_no" jdbcType="VARCHAR" property="payTradeNo"/>
-        <result column="order_confirmed_time" jdbcType="TIMESTAMP" property="orderConfirmedTime"/>
-        <result column="order_finished_time" jdbcType="TIMESTAMP" property="orderFinishedTime"/>
+        <result column="receiver_name" jdbcType="VARCHAR" property="receiverName"/>
+        <result column="receiver_phone" jdbcType="VARCHAR" property="receiverPhone"/>
+        <result column="receiver_province" jdbcType="VARCHAR" property="receiverProvince"/>
+        <result column="receiver_city" jdbcType="VARCHAR" property="receiverCity"/>
+        <result column="receiver_district" jdbcType="VARCHAR" property="receiverDistrict"/>
+        <result column="receiver_address" jdbcType="VARCHAR" property="receiverAddress"/>
+        <result column="remark" jdbcType="VARCHAR" property="remark"/>
+        <result column="close_type" jdbcType="TINYINT" property="closeType"/>
         <result column="order_close_time" jdbcType="TIMESTAMP" property="orderCloseTime"/>
-        <result column="delete_status" jdbcType="TINYINT" property="deleteStatus"/>
-        <result column="lock_version" jdbcType="INTEGER" property="lockVersion"/>
-        <result column="snapshot_version" jdbcType="INTEGER" property="snapshotVersion"/>
+        <result column="order_finish_time" jdbcType="TIMESTAMP" property="orderFinishTime"/>
+        <result column="is_deleted" jdbcType="TINYINT" property="isDeleted"/>
         <result column="create_time" jdbcType="TIMESTAMP" property="createTime"/>
         <result column="update_time" jdbcType="TIMESTAMP" property="updateTime"/>
     </resultMap>
 
     <sql id="Base_Column_List">
-        id
-        , biz_identifier, order_id, buyer_id, seller_id, order_status, close_type, sku_id,
-    sku_name, sku_main_url, sku_price, sku_count, coupon_id, coupon_name, order_amount, 
-    pay_amount, pay_type, pay_time, pay_trade_no, order_confirmed_time, order_finished_time, 
-    order_close_time, delete_status, lock_version, snapshot_version, create_time, update_time
+        id, order_id, trade_no, buyer_id, store_id, store_name, order_status, item_count,
+        total_amount, pay_amount, pay_type, pay_time, pay_trade_no, receiver_name, receiver_phone,
+        receiver_province, receiver_city, receiver_district, receiver_address, remark, close_type,
+        order_close_time, order_finish_time, is_deleted, create_time, update_time
     </sql>
 
-    <select id="selectByPrimaryKey" parameterType="java.lang.Long" resultMap="BaseResultMap">
+    <insert id="insert" parameterType="com.redshop.order.domain.dataobject.TradeOrderDO"
+            useGeneratedKeys="true" keyProperty="id">
+        insert into `trade_order` (order_id, trade_no, buyer_id, store_id, store_name, order_status,
+                                   item_count, total_amount, pay_amount, pay_type, pay_time, pay_trade_no,
+                                   receiver_name, receiver_phone, receiver_province, receiver_city,
+                                   receiver_district, receiver_address, remark, close_type,
+                                   order_close_time, order_finish_time, is_deleted,
+                                   create_time, update_time)
+        values (#{orderId}, #{tradeNo}, #{buyerId}, #{storeId}, #{storeName}, #{orderStatus},
+                #{itemCount}, #{totalAmount}, #{payAmount}, #{payType}, #{payTime}, #{payTradeNo},
+                #{receiverName}, #{receiverPhone}, #{receiverProvince}, #{receiverCity},
+                #{receiverDistrict}, #{receiverAddress}, #{remark}, #{closeType},
+                #{orderCloseTime}, #{orderFinishTime}, 0, now(), now())
+    </insert>
+
+    <select id="selectByOrderId" resultMap="BaseResultMap">
         select
         <include refid="Base_Column_List"/>
-        from trade_order
-        where id = #{id,jdbcType=BIGINT}
+        from `trade_order`
+        where order_id = #{orderId}
+          and is_deleted = 0
     </select>
 
-    <delete id="deleteByPrimaryKey" parameterType="java.lang.Long">
-        delete
-        from trade_order
-        where id = #{id,jdbcType=BIGINT}
-    </delete>
+    <select id="selectByTradeNo" resultMap="BaseResultMap">
+        select
+        <include refid="Base_Column_List"/>
+        from `trade_order`
+        where trade_no = #{tradeNo}
+          and is_deleted = 0
+        order by store_id asc
+    </select>
 
-    <insert id="insert" parameterType="com.redshop.order.domain.dataobject.TradeOrderDO">
-        insert into trade_order (id, biz_identifier, order_id,
-                                 buyer_id, seller_id, order_status,
-                                 close_type, sku_id, sku_name,
-                                 sku_main_url, sku_price, sku_count,
-                                 coupon_id, coupon_name, order_amount,
-                                 pay_amount, pay_type, pay_time,
-                                 pay_trade_no, order_confirmed_time, order_finished_time,
-                                 order_close_time, delete_status, lock_version,
-                                 snapshot_version, create_time, update_time)
-        values (#{id,jdbcType=BIGINT}, #{bizIdentifier,jdbcType=VARCHAR}, #{orderId,jdbcType=BIGINT},
-                #{buyerId,jdbcType=BIGINT}, #{sellerId,jdbcType=BIGINT}, #{orderStatus,jdbcType=TINYINT},
-                #{closeType,jdbcType=TINYINT}, #{skuId,jdbcType=BIGINT}, #{skuName,jdbcType=VARCHAR},
-                #{skuMainUrl,jdbcType=VARCHAR}, #{skuPrice,jdbcType=DECIMAL}, #{skuCount,jdbcType=SMALLINT},
-                #{couponId,jdbcType=BIGINT}, #{couponName,jdbcType=VARCHAR}, #{orderAmount,jdbcType=DECIMAL},
-                #{payAmount,jdbcType=DECIMAL}, #{payType,jdbcType=TINYINT}, #{payTime,jdbcType=TIMESTAMP},
-                #{payTradeNo,jdbcType=VARCHAR}, #{orderConfirmedTime,jdbcType=TIMESTAMP},
-                #{orderFinishedTime,jdbcType=TIMESTAMP},
-                #{orderCloseTime,jdbcType=TIMESTAMP}, #{deleteStatus,jdbcType=TINYINT}, #{lockVersion,jdbcType=INTEGER},
-                #{snapshotVersion,jdbcType=INTEGER}, #{createTime,jdbcType=TIMESTAMP}, #{updateTime,jdbcType=TIMESTAMP})
-    </insert>
+    <select id="selectByBuyer" resultMap="BaseResultMap">
+        select
+        <include refid="Base_Column_List"/>
+        from `trade_order`
+        where buyer_id = #{buyerId}
+          and is_deleted = 0
+        <if test="orderStatus != null and orderStatus != 0">
+            and order_status = #{orderStatus}
+        </if>
+        order by create_time desc, id desc
+        limit #{offset}, #{pageSize}
+    </select>
 
-    <insert id="insertSelective" parameterType="com.redshop.order.domain.dataobject.TradeOrderDO">
-        insert into trade_order
-        <trim prefix="(" suffix=")" suffixOverrides=",">
-            <if test="id != null">
-                id,
-            </if>
-            <if test="bizIdentifier != null">
-                biz_identifier,
-            </if>
-            <if test="orderId != null">
-                order_id,
-            </if>
-            <if test="buyerId != null">
-                buyer_id,
-            </if>
-            <if test="sellerId != null">
-                seller_id,
-            </if>
-            <if test="orderStatus != null">
-                order_status,
-            </if>
-            <if test="closeType != null">
-                close_type,
-            </if>
-            <if test="skuId != null">
-                sku_id,
-            </if>
-            <if test="skuName != null">
-                sku_name,
-            </if>
-            <if test="skuMainUrl != null">
-                sku_main_url,
-            </if>
-            <if test="skuPrice != null">
-                sku_price,
-            </if>
-            <if test="skuCount != null">
-                sku_count,
-            </if>
-            <if test="couponId != null">
-                coupon_id,
-            </if>
-            <if test="couponName != null">
-                coupon_name,
-            </if>
-            <if test="orderAmount != null">
-                order_amount,
-            </if>
-            <if test="payAmount != null">
-                pay_amount,
-            </if>
-            <if test="payType != null">
-                pay_type,
-            </if>
-            <if test="payTime != null">
-                pay_time,
-            </if>
-            <if test="payTradeNo != null">
-                pay_trade_no,
-            </if>
-            <if test="orderConfirmedTime != null">
-                order_confirmed_time,
-            </if>
-            <if test="orderFinishedTime != null">
-                order_finished_time,
-            </if>
-            <if test="orderCloseTime != null">
-                order_close_time,
-            </if>
-            <if test="deleteStatus != null">
-                delete_status,
-            </if>
-            <if test="lockVersion != null">
-                lock_version,
-            </if>
-            <if test="snapshotVersion != null">
-                snapshot_version,
-            </if>
-            <if test="createTime != null">
-                create_time,
-            </if>
-            <if test="updateTime != null">
-                update_time,
-            </if>
-        </trim>
-        <trim prefix="values (" suffix=")" suffixOverrides=",">
-            <if test="id != null">
-                #{id,jdbcType=BIGINT},
-            </if>
-            <if test="bizIdentifier != null">
-                #{bizIdentifier,jdbcType=VARCHAR},
-            </if>
-            <if test="orderId != null">
-                #{orderId,jdbcType=BIGINT},
-            </if>
-            <if test="buyerId != null">
-                #{buyerId,jdbcType=BIGINT},
-            </if>
-            <if test="sellerId != null">
-                #{sellerId,jdbcType=BIGINT},
-            </if>
-            <if test="orderStatus != null">
-                #{orderStatus,jdbcType=TINYINT},
-            </if>
-            <if test="closeType != null">
-                #{closeType,jdbcType=TINYINT},
-            </if>
-            <if test="skuId != null">
-                #{skuId,jdbcType=BIGINT},
-            </if>
-            <if test="skuName != null">
-                #{skuName,jdbcType=VARCHAR},
-            </if>
-            <if test="skuMainUrl != null">
-                #{skuMainUrl,jdbcType=VARCHAR},
-            </if>
-            <if test="skuPrice != null">
-                #{skuPrice,jdbcType=DECIMAL},
-            </if>
-            <if test="skuCount != null">
-                #{skuCount,jdbcType=SMALLINT},
-            </if>
-            <if test="couponId != null">
-                #{couponId,jdbcType=BIGINT},
-            </if>
-            <if test="couponName != null">
-                #{couponName,jdbcType=VARCHAR},
-            </if>
-            <if test="orderAmount != null">
-                #{orderAmount,jdbcType=DECIMAL},
-            </if>
-            <if test="payAmount != null">
-                #{payAmount,jdbcType=DECIMAL},
-            </if>
-            <if test="payType != null">
-                #{payType,jdbcType=TINYINT},
-            </if>
-            <if test="payTime != null">
-                #{payTime,jdbcType=TIMESTAMP},
-            </if>
-            <if test="payTradeNo != null">
-                #{payTradeNo,jdbcType=VARCHAR},
-            </if>
-            <if test="orderConfirmedTime != null">
-                #{orderConfirmedTime,jdbcType=TIMESTAMP},
-            </if>
-            <if test="orderFinishedTime != null">
-                #{orderFinishedTime,jdbcType=TIMESTAMP},
-            </if>
-            <if test="orderCloseTime != null">
-                #{orderCloseTime,jdbcType=TIMESTAMP},
-            </if>
-            <if test="deleteStatus != null">
-                #{deleteStatus,jdbcType=TINYINT},
-            </if>
-            <if test="lockVersion != null">
-                #{lockVersion,jdbcType=INTEGER},
-            </if>
-            <if test="snapshotVersion != null">
-                #{snapshotVersion,jdbcType=INTEGER},
-            </if>
-            <if test="createTime != null">
-                #{createTime,jdbcType=TIMESTAMP},
-            </if>
-            <if test="updateTime != null">
-                #{updateTime,jdbcType=TIMESTAMP},
-            </if>
-        </trim>
-    </insert>
+    <select id="countByBuyer" resultType="long">
+        select count(*)
+        from `trade_order`
+        where buyer_id = #{buyerId}
+          and is_deleted = 0
+        <if test="orderStatus != null and orderStatus != 0">
+            and order_status = #{orderStatus}
+        </if>
+    </select>
 
-    <update id="updateByPrimaryKeySelective" parameterType="com.redshop.order.domain.dataobject.TradeOrderDO">
-        update trade_order
-        <set>
-            <if test="bizIdentifier != null">
-                biz_identifier = #{bizIdentifier,jdbcType=VARCHAR},
-            </if>
-            <if test="orderId != null">
-                order_id = #{orderId,jdbcType=BIGINT},
-            </if>
-            <if test="buyerId != null">
-                buyer_id = #{buyerId,jdbcType=BIGINT},
-            </if>
-            <if test="sellerId != null">
-                seller_id = #{sellerId,jdbcType=BIGINT},
-            </if>
-            <if test="orderStatus != null">
-                order_status = #{orderStatus,jdbcType=TINYINT},
-            </if>
-            <if test="closeType != null">
-                close_type = #{closeType,jdbcType=TINYINT},
-            </if>
-            <if test="skuId != null">
-                sku_id = #{skuId,jdbcType=BIGINT},
-            </if>
-            <if test="skuName != null">
-                sku_name = #{skuName,jdbcType=VARCHAR},
-            </if>
-            <if test="skuMainUrl != null">
-                sku_main_url = #{skuMainUrl,jdbcType=VARCHAR},
-            </if>
-            <if test="skuPrice != null">
-                sku_price = #{skuPrice,jdbcType=DECIMAL},
-            </if>
-            <if test="skuCount != null">
-                sku_count = #{skuCount,jdbcType=SMALLINT},
-            </if>
-            <if test="couponId != null">
-                coupon_id = #{couponId,jdbcType=BIGINT},
-            </if>
-            <if test="couponName != null">
-                coupon_name = #{couponName,jdbcType=VARCHAR},
-            </if>
-            <if test="orderAmount != null">
-                order_amount = #{orderAmount,jdbcType=DECIMAL},
-            </if>
-            <if test="payAmount != null">
-                pay_amount = #{payAmount,jdbcType=DECIMAL},
-            </if>
-            <if test="payType != null">
-                pay_type = #{payType,jdbcType=TINYINT},
-            </if>
-            <if test="payTime != null">
-                pay_time = #{payTime,jdbcType=TIMESTAMP},
-            </if>
-            <if test="payTradeNo != null">
-                pay_trade_no = #{payTradeNo,jdbcType=VARCHAR},
-            </if>
-            <if test="orderConfirmedTime != null">
-                order_confirmed_time = #{orderConfirmedTime,jdbcType=TIMESTAMP},
-            </if>
-            <if test="orderFinishedTime != null">
-                order_finished_time = #{orderFinishedTime,jdbcType=TIMESTAMP},
-            </if>
-            <if test="orderCloseTime != null">
-                order_close_time = #{orderCloseTime,jdbcType=TIMESTAMP},
-            </if>
-            <if test="deleteStatus != null">
-                delete_status = #{deleteStatus,jdbcType=TINYINT},
-            </if>
-            <if test="lockVersion != null">
-                lock_version = #{lockVersion,jdbcType=INTEGER},
-            </if>
-            <if test="snapshotVersion != null">
-                snapshot_version = #{snapshotVersion,jdbcType=INTEGER},
-            </if>
-            <if test="createTime != null">
-                create_time = #{createTime,jdbcType=TIMESTAMP},
-            </if>
-            <if test="updateTime != null">
-                update_time = #{updateTime,jdbcType=TIMESTAMP},
-            </if>
-        </set>
-        where id = #{id,jdbcType=BIGINT}
+    <!-- 支付：源状态由状态机提供，CAS 保证并发下只有一次成功 -->
+    <update id="payOrder">
+        update `trade_order`
+        set order_status = #{targetStatus},
+            pay_type     = #{payType},
+            pay_trade_no = #{payTradeNo},
+            pay_time     = now(),
+            update_time  = now()
+        where order_id = #{orderId}
+          and order_status = #{fromStatus}
+          and is_deleted = 0
     </update>
 
-    <update id="updateByPrimaryKey" parameterType="com.redshop.order.domain.dataobject.TradeOrderDO">
-        update trade_order
-        set biz_identifier       = #{bizIdentifier,jdbcType=VARCHAR},
-            order_id             = #{orderId,jdbcType=BIGINT},
-            buyer_id             = #{buyerId,jdbcType=BIGINT},
-            seller_id            = #{sellerId,jdbcType=BIGINT},
-            order_status         = #{orderStatus,jdbcType=TINYINT},
-            close_type           = #{closeType,jdbcType=TINYINT},
-            sku_id               = #{skuId,jdbcType=BIGINT},
-            sku_name             = #{skuName,jdbcType=VARCHAR},
-            sku_main_url         = #{skuMainUrl,jdbcType=VARCHAR},
-            sku_price            = #{skuPrice,jdbcType=DECIMAL},
-            sku_count            = #{skuCount,jdbcType=SMALLINT},
-            coupon_id            = #{couponId,jdbcType=BIGINT},
-            coupon_name          = #{couponName,jdbcType=VARCHAR},
-            order_amount         = #{orderAmount,jdbcType=DECIMAL},
-            pay_amount           = #{payAmount,jdbcType=DECIMAL},
-            pay_type             = #{payType,jdbcType=TINYINT},
-            pay_time             = #{payTime,jdbcType=TIMESTAMP},
-            pay_trade_no         = #{payTradeNo,jdbcType=VARCHAR},
-            order_confirmed_time = #{orderConfirmedTime,jdbcType=TIMESTAMP},
-            order_finished_time  = #{orderFinishedTime,jdbcType=TIMESTAMP},
-            order_close_time     = #{orderCloseTime,jdbcType=TIMESTAMP},
-            delete_status        = #{deleteStatus,jdbcType=TINYINT},
-            lock_version         = #{lockVersion,jdbcType=INTEGER},
-            snapshot_version     = #{snapshotVersion,jdbcType=INTEGER},
-            create_time          = #{createTime,jdbcType=TIMESTAMP},
-            update_time          = #{updateTime,jdbcType=TIMESTAMP}
-        where id = #{id,jdbcType=BIGINT}
+    <!-- 关闭：买家取消 / 超时，源状态由状态机提供 -->
+    <update id="closeOrder">
+        update `trade_order`
+        set order_status = #{targetStatus},
+            close_type   = #{closeType},
+            update_time  = now()
+        where order_id = #{orderId}
+          and order_status = #{fromStatus}
+          and is_deleted = 0
+    </update>
+
+    <!-- 通用状态流转：供状态机动作使用，只能从 fromStatus CAS 到 toStatus -->
+    <update id="casUpdateStatus">
+        update `trade_order`
+        set order_status = #{toStatus},
+            update_time  = now()
+        where order_id = #{orderId}
+          and order_status = #{fromStatus}
+          and is_deleted = 0
     </update>
 </mapper>

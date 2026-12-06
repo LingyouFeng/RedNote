@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.redshop.order.domain.mapper.TradeOrderItemDOMapper">
+
+    <resultMap id="BaseResultMap" type="com.redshop.order.domain.dataobject.TradeOrderItemDO">
+        <id column="id" jdbcType="BIGINT" property="id"/>
+        <result column="order_id" jdbcType="BIGINT" property="orderId"/>
+        <result column="trade_no" jdbcType="VARCHAR" property="tradeNo"/>
+        <result column="spu_id" jdbcType="BIGINT" property="spuId"/>
+        <result column="sku_id" jdbcType="BIGINT" property="skuId"/>
+        <result column="sku_name" jdbcType="VARCHAR" property="skuName"/>
+        <result column="sku_image" jdbcType="VARCHAR" property="skuImage"/>
+        <result column="spec_text" jdbcType="VARCHAR" property="specText"/>
+        <result column="price" jdbcType="DECIMAL" property="price"/>
+        <result column="quantity" jdbcType="INTEGER" property="quantity"/>
+        <result column="amount" jdbcType="DECIMAL" property="amount"/>
+        <result column="create_time" jdbcType="TIMESTAMP" property="createTime"/>
+    </resultMap>
+
+    <sql id="Base_Column_List">
+        id, order_id, trade_no, spu_id, sku_id, sku_name, sku_image, spec_text,
+        price, quantity, amount, create_time
+    </sql>
+
+    <insert id="batchInsert">
+        insert into `trade_order_item` (order_id, trade_no, spu_id, sku_id, sku_name, sku_image,
+                                        spec_text, price, quantity, amount, create_time)
+        values
+        <foreach collection="records" item="item" separator=",">
+            (#{item.orderId}, #{item.tradeNo}, #{item.spuId}, #{item.skuId}, #{item.skuName},
+             #{item.skuImage}, #{item.specText}, #{item.price}, #{item.quantity}, #{item.amount}, now())
+        </foreach>
+    </insert>
+
+    <select id="selectByOrderIds" resultMap="BaseResultMap">
+        select
+        <include refid="Base_Column_List"/>
+        from `trade_order_item`
+        where order_id in
+        <foreach collection="orderIds" item="orderId" open="(" separator="," close=")">
+            #{orderId}
+        </foreach>
+        order by id asc
+    </select>
+
+    <select id="selectByOrderId" resultMap="BaseResultMap">
+        select
+        <include refid="Base_Column_List"/>
+        from `trade_order_item`
+        where order_id = #{orderId}
+        order by id asc
+    </select>
+</mapper>

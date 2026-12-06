@@ -49,6 +49,7 @@ public class SaTokenConfigure {
                             .notMatch("/product/product/sku/spec") // 商品-查询 SKU 规格矩阵（详情页/购物车弹规格页）
                             .notMatch("/store/store/detail") // 商家-查询商家信息
                             .notMatch("/store/store/product/list") // 商家-分页查询商家商品
+                            .notMatch("/inventory/api/v1/query") // 库存-查询库存状态
                             .check(r -> StpUtil.checkLogin()) // 校验是否登录
                     ;
 

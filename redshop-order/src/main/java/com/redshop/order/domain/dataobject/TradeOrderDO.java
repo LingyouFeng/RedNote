@@ -9,10 +9,10 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 /**
- * trade_order 表实体类
+ * trade_order 表实体类（按店铺拆单后的子订单）
  *
  * @author Jason Feng
- * @since 2026-11-30 21:31
+ * @since 2026-12-02 16:50
  */
 @Data
 @Builder
@@ -22,33 +22,30 @@ public class TradeOrderDO {
 
     private Long id;
 
-    private String bizIdentifier;
-
+    /**
+     * 子订单号
+     */
     private Long orderId;
+
+    /**
+     * 父单号（一次下单）
+     */
+    private String tradeNo;
 
     private Long buyerId;
 
-    private Long sellerId;
+    private Long storeId;
 
+    private String storeName;
+
+    /**
+     * 订单状态，见 OrderStatusEnum
+     */
     private Integer orderStatus;
 
-    private Integer closeType;
+    private Integer itemCount;
 
-    private Long skuId;
-
-    private String skuName;
-
-    private String skuMainUrl;
-
-    private BigDecimal skuPrice;
-
-    private Short skuCount;
-
-    private Long couponId;
-
-    private String couponName;
-
-    private BigDecimal orderAmount;
+    private BigDecimal totalAmount;
 
     private BigDecimal payAmount;
 
@@ -58,17 +55,33 @@ public class TradeOrderDO {
 
     private String payTradeNo;
 
-    private LocalDateTime orderConfirmedTime;
+    private String receiverName;
 
-    private LocalDateTime orderFinishedTime;
+    private String receiverPhone;
 
+    private String receiverProvince;
+
+    private String receiverCity;
+
+    private String receiverDistrict;
+
+    private String receiverAddress;
+
+    private String remark;
+
+    /**
+     * 关闭类型，见 OrderCloseTypeEnum
+     */
+    private Integer closeType;
+
+    /**
+     * 支付超时时间
+     */
     private LocalDateTime orderCloseTime;
 
-    private Integer deleteStatus;
+    private LocalDateTime orderFinishTime;
 
-    private Integer lockVersion;
-
-    private Integer snapshotVersion;
+    private Integer isDeleted;
 
     private LocalDateTime createTime;
 

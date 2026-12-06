@@ -88,8 +88,10 @@
         <rocketmq-client.version>4.9.4</rocketmq-client.version>
         <!-- Redisson 版本 -->
         <redisson.version>3.52.0</redisson.version>
-        <!-- Squrriel 版本 -->
-        <squirrel.version>0.3.10</squirrel.version>
+        <!-- State Machine 版本 -->
+        <state-machine.version>4.0.0</state-machine.version>
+        <!-- State Machine Redis 版本 -->
+        <state-machine-data-redis.version>4.0.2</state-machine-data-redis.version>
 
     </properties>
 
@@ -152,6 +154,12 @@
             <dependency>
                 <groupId>com.rednote</groupId>
                 <artifactId>redshop-store-api</artifactId>
+                <version>${revision}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>com.rednote</groupId>
+                <artifactId>redshop-inventory-api</artifactId>
                 <version>${revision}</version>
             </dependency>
 
@@ -366,11 +374,18 @@
                 <version>${redisson.version}</version>
             </dependency>
 
-            <!-- Squirrel -->
+            <!-- Spring StateMachine -->
             <dependency>
-                <groupId>org.squirrelframework</groupId>
-                <artifactId>squirrel-foundation</artifactId>
-                <version>${squirrel.version}</version>
+                <groupId>org.springframework.statemachine</groupId>
+                <artifactId>spring-statemachine-core</artifactId>
+                <version>${state-machine.version}</version>
+            </dependency>
+
+            <!-- Spring StateMachine Redis -->
+            <dependency>
+                <groupId>org.springframework.statemachine</groupId>
+                <artifactId>spring-statemachine-data-redis</artifactId>
+                <version>${state-machine-data-redis.version}</version>
             </dependency>
 
         </dependencies>

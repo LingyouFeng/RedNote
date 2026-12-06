@@ -14,7 +14,7 @@ import org.springframework.cloud.openfeign.EnableFeignClients;
  */
 @Slf4j
 @SpringBootApplication
-@EnableFeignClients(basePackages = "com.redshop")
+@EnableFeignClients(basePackages = {"com.redshop", "com.rednote"})
 public class RedShopOrderApp {
 
     public static void main(String[] args) {

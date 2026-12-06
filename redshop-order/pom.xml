@@ -24,6 +24,30 @@
             <artifactId>rednote-context</artifactId>
         </dependency>
 
+        <!-- 商品服务 RPC（下单取商品快照/价格） -->
+        <dependency>
+            <groupId>com.rednote</groupId>
+            <artifactId>redshop-product-api</artifactId>
+        </dependency>
+
+        <!-- 库存服务 RPC（预扣 / 回滚 / 确认） -->
+        <dependency>
+            <groupId>com.rednote</groupId>
+            <artifactId>redshop-inventory-api</artifactId>
+        </dependency>
+
+        <!-- 商家服务 RPC（订单里冗余店铺名） -->
+        <dependency>
+            <groupId>com.rednote</groupId>
+            <artifactId>redshop-store-api</artifactId>
+        </dependency>
+
+        <!-- 分布式 ID（Leaf 号段模式生成订单号） -->
+        <dependency>
+            <groupId>com.rednote</groupId>
+            <artifactId>rednote-leaf-api</artifactId>
+        </dependency>
+
         <dependency>
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>
@@ -116,10 +140,15 @@
             <artifactId>spring-cloud-openfeign-core</artifactId>
         </dependency>
 
-        <!-- Squirrel -->
+        <!-- Spring StateMachine -->
         <dependency>
-            <groupId>org.squirrelframework</groupId>
-            <artifactId>squirrel-foundation</artifactId>
+            <groupId>org.springframework.statemachine</groupId>
+            <artifactId>spring-statemachine-core</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.springframework.statemachine</groupId>
+            <artifactId>spring-statemachine-data-redis</artifactId>
         </dependency>
 
     </dependencies>

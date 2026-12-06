@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.redshop.order.domain.mapper.OrderSubmitLogDOMapper">
+
+    <resultMap id="BaseResultMap" type="com.redshop.order.domain.dataobject.OrderSubmitLogDO">
+        <id column="id" jdbcType="BIGINT" property="id"/>
+        <result column="trade_no" jdbcType="VARCHAR" property="tradeNo"/>
+        <result column="user_id" jdbcType="BIGINT" property="userId"/>
+        <result column="item_count" jdbcType="INTEGER" property="itemCount"/>
+        <result column="total_amount" jdbcType="DECIMAL" property="totalAmount"/>
+        <result column="status" jdbcType="TINYINT" property="status"/>
+        <result column="error_msg" jdbcType="VARCHAR" property="errorMsg"/>
+        <result column="create_time" jdbcType="TIMESTAMP" property="createTime"/>
+        <result column="update_time" jdbcType="TIMESTAMP" property="updateTime"/>
+    </resultMap>
+
+    <sql id="Base_Column_List">
+        id, trade_no, user_id, item_count, total_amount, status, error_msg, create_time, update_time
+    </sql>
+
+    <insert id="insert" parameterType="com.redshop.order.domain.dataobject.OrderSubmitLogDO"
+            useGeneratedKeys="true" keyProperty="id">
+        insert into `order_submit_log` (trade_no, user_id, item_count, total_amount, status, error_msg,
+                                        create_time, update_time)
+        values (#{tradeNo}, #{userId}, #{itemCount}, #{totalAmount}, #{status}, #{errorMsg}, now(), now())
+    </insert>
+
+    <select id="selectByTradeNo" resultMap="BaseResultMap">
+        select
+        <include refid="Base_Column_List"/>
+        from `order_submit_log`
+        where trade_no = #{tradeNo}
+    </select>
+
+    <update id="updateStatus">
+        update `order_submit_log`
+        set `status`    = #{status},
+            error_msg   = #{errorMsg},
+            update_time = now()
+        where trade_no = #{tradeNo}
+          and `status` = 0
+    </update>
+</mapper>
