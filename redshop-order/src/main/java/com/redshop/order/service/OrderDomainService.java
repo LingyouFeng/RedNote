@@ -29,6 +29,8 @@ public class OrderDomainService {
     private TradeOrderDOMapper tradeOrderDOMapper;
     @Resource
     private OrderInventoryMqProducer orderInventoryMqProducer;
+    @Resource
+    private OrderCacheService orderCacheService;
 
     /**
      * 支付：待付款 -> 待发货，同时通知库存确认（占用转已售）
@@ -38,6 +40,8 @@ public class OrderDomainService {
                 buildInventoryChange(transitionDTO, InventoryOperateTypeEnum.CONFIRM.getCode(),
                         OrderStatusEnum.CREATED.getCode(), OrderStatusEnum.PAID.getCode()),
                 MQConstants.TAG_INVENTORY_PAID);
+        orderCacheService.updateOrderStatus(transitionDTO.getUserId(), transitionDTO.getOrderId(),
+                OrderStatusEnum.CREATED.getCode(), OrderStatusEnum.PAID.getCode());
         log.info("用户支付订单，订单状态与库存变更消息已提交, orderId: {}", transitionDTO.getOrderId());
     }
 
@@ -49,6 +53,8 @@ public class OrderDomainService {
                 buildInventoryChange(transitionDTO, InventoryOperateTypeEnum.CANCEL_ROLLBACK.getCode(),
                         OrderStatusEnum.CREATED.getCode(), OrderStatusEnum.CANCELLED.getCode()),
                 MQConstants.TAG_INVENTORY_CANCELLED);
+        orderCacheService.updateOrderStatus(transitionDTO.getUserId(), transitionDTO.getOrderId(),
+                OrderStatusEnum.CREATED.getCode(), OrderStatusEnum.CANCELLED.getCode());
         log.info("用户取消订单，订单状态与库存变更消息已提交, orderId: {}, reason: {}",
                 transitionDTO.getOrderId(), transitionDTO.getRemark());
     }
@@ -61,6 +67,8 @@ public class OrderDomainService {
                 buildInventoryChange(transitionDTO, InventoryOperateTypeEnum.TIMEOUT_ROLLBACK.getCode(),
                         OrderStatusEnum.CREATED.getCode(), OrderStatusEnum.TIME_OUT.getCode()),
                 MQConstants.TAG_INVENTORY_TIME_OUT);
+        orderCacheService.updateOrderStatus(transitionDTO.getUserId(), transitionDTO.getOrderId(),
+                OrderStatusEnum.CREATED.getCode(), OrderStatusEnum.TIME_OUT.getCode());
         log.info("超时关闭订单，订单状态与库存变更消息已提交, orderId: {}", transitionDTO.getOrderId());
     }
 
@@ -72,6 +80,8 @@ public class OrderDomainService {
                 buildInventoryChange(transitionDTO, InventoryOperateTypeEnum.REFUND_ROLLBACK.getCode(),
                         OrderStatusEnum.PAID.getCode(), OrderStatusEnum.REFUND.getCode()),
                 MQConstants.TAG_INVENTORY_REFUND);
+        orderCacheService.updateOrderStatus(transitionDTO.getUserId(), transitionDTO.getOrderId(),
+                OrderStatusEnum.PAID.getCode(), OrderStatusEnum.REFUND.getCode());
         log.info("订单退款，订单状态与库存变更消息已提交, orderId: {}", transitionDTO.getOrderId());
     }
 
@@ -83,6 +93,8 @@ public class OrderDomainService {
                 buildInventoryChange(transitionDTO, InventoryOperateTypeEnum.REFUND_ROLLBACK.getCode(),
                         OrderStatusEnum.REFUSED.getCode(), OrderStatusEnum.REFUND.getCode()),
                 MQConstants.TAG_INVENTORY_REFUND);
+        orderCacheService.updateOrderStatus(transitionDTO.getUserId(), transitionDTO.getOrderId(),
+                OrderStatusEnum.REFUSED.getCode(), OrderStatusEnum.REFUND.getCode());
         log.info("订单拒收后退款，订单状态与库存变更消息已提交, orderId: {}", transitionDTO.getOrderId());
     }
 
@@ -91,6 +103,8 @@ public class OrderDomainService {
      */
     public void deliverOrder(OrderTransitionDTO transitionDTO) {
         casUpdateStatus(transitionDTO.getOrderId(), OrderStatusEnum.PAID, OrderStatusEnum.DELIVERY);
+        orderCacheService.updateOrderStatus(transitionDTO.getUserId(), transitionDTO.getOrderId(),
+                OrderStatusEnum.PAID.getCode(), OrderStatusEnum.DELIVERY.getCode());
     }
 
     /**
@@ -98,6 +112,8 @@ public class OrderDomainService {
      */
     public void signOrder(OrderTransitionDTO transitionDTO) {
         casUpdateStatus(transitionDTO.getOrderId(), OrderStatusEnum.DELIVERY, OrderStatusEnum.SIGNED);
+        orderCacheService.updateOrderStatus(transitionDTO.getUserId(), transitionDTO.getOrderId(),
+                OrderStatusEnum.DELIVERY.getCode(), OrderStatusEnum.SIGNED.getCode());
     }
 
     /**
@@ -105,6 +121,8 @@ public class OrderDomainService {
      */
     public void refuseOrder(OrderTransitionDTO transitionDTO) {
         casUpdateStatus(transitionDTO.getOrderId(), OrderStatusEnum.DELIVERY, OrderStatusEnum.REFUSED);
+        orderCacheService.updateOrderStatus(transitionDTO.getUserId(), transitionDTO.getOrderId(),
+                OrderStatusEnum.DELIVERY.getCode(), OrderStatusEnum.REFUSED.getCode());
     }
 
     /**
@@ -112,6 +130,8 @@ public class OrderDomainService {
      */
     public void finishOrder(OrderTransitionDTO transitionDTO) {
         casUpdateStatus(transitionDTO.getOrderId(), OrderStatusEnum.SIGNED, OrderStatusEnum.FINISH);
+        orderCacheService.updateOrderStatus(transitionDTO.getUserId(), transitionDTO.getOrderId(),
+                OrderStatusEnum.SIGNED.getCode(), OrderStatusEnum.FINISH.getCode());
     }
 
     /**

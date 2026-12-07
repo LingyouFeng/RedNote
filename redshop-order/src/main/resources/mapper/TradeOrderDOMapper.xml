@@ -126,4 +126,24 @@
           and order_status = #{fromStatus}
           and is_deleted = 0
     </update>
+
+    <!-- 查询用户全部订单（重建列表缓存索引） -->
+    <select id="selectAllByBuyer" resultMap="BaseResultMap">
+        select order_id, buyer_id, order_status, create_time
+        from `trade_order`
+        where buyer_id = #{buyerId}
+          and is_deleted = 0
+        order by create_time desc, id desc
+    </select>
+
+    <!-- 批量查询订单（列表缓存未命中时批量回源） -->
+    <select id="selectByOrderIds" resultMap="BaseResultMap">
+        select <include refid="Base_Column_List"/>
+        from `trade_order`
+        where is_deleted = 0
+          and order_id in
+        <foreach collection="orderIds" item="orderId" open="(" separator="," close=")">
+            #{orderId}
+        </foreach>
+    </select>
 </mapper>

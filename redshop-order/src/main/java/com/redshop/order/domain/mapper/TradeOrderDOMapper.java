@@ -65,4 +65,20 @@ public interface TradeOrderDOMapper {
     int casUpdateStatus(@Param("orderId") Long orderId,
                         @Param("fromStatus") Integer fromStatus,
                         @Param("toStatus") Integer toStatus);
+
+    /**
+     * 查询用户全部订单（只取订单号、状态、创建时间，用于重建列表缓存索引）
+     *
+     * @param buyerId 买家
+     * @return 订单列表
+     */
+    List<TradeOrderDO> selectAllByBuyer(@Param("buyerId") Long buyerId);
+
+    /**
+     * 按订单号批量查询（列表缓存未命中时批量回源）
+     *
+     * @param orderIds 订单号
+     * @return 订单列表
+     */
+    List<TradeOrderDO> selectByOrderIds(@Param("orderIds") List<Long> orderIds);
 }

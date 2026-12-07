@@ -22,6 +22,7 @@ import com.redshop.order.enums.OrderEventEnum;
 import com.redshop.order.enums.OrderResultCodeEnum;
 import com.redshop.order.enums.OrderStatusEnum;
 import com.redshop.order.enums.OrderSubmitStatusEnum;
+import com.redshop.order.model.dto.OrderCacheDTO;
 import com.redshop.order.model.dto.OrderSubmitMqDTO;
 import com.redshop.order.model.dto.OrderTransitionDTO;
 import com.redshop.order.model.vo.*;
@@ -31,6 +32,7 @@ import com.redshop.order.rpc.InventoryRpcService;
 import com.redshop.order.rpc.LeafRpcService;
 import com.redshop.order.rpc.ProductRpcService;
 import com.redshop.order.rpc.StoreRpcService;
+import com.redshop.order.service.OrderCacheService;
 import com.redshop.order.service.OrderService;
 import com.redshop.order.statemachine.OrderStateMachineSender;
 import com.redshop.product.api.dto.resp.CartSkuRspDTO;
@@ -90,6 +92,8 @@ public class OrderServiceImpl implements OrderService {
     // state machine
     @Resource
     private OrderStateMachineSender stateMachineSender;
+    @Resource
+    private OrderCacheService orderCacheService;
 
 
     /**
@@ -475,56 +479,112 @@ public class OrderServiceImpl implements OrderService {
         int pageNo = Objects.isNull(reqVO.getPageNo()) || reqVO.getPageNo() < 1 ? 1 : reqVO.getPageNo();
         int pageSize = Objects.isNull(reqVO.getPageSize()) || reqVO.getPageSize() < 1
                 ? 10 : Math.min(reqVO.getPageSize(), 50);
-
-        long totalCount = tradeOrderDOMapper.countByBuyer(userId, reqVO.getOrderStatus());
-        if (totalCount == 0) {
-            return PageResult.success(Collections.emptyList(), pageNo, 0, pageSize);
-        }
-
+        Integer status = Objects.isNull(reqVO.getOrderStatus()) ? 0 : reqVO.getOrderStatus();
         long offset = PageResult.getOffset(pageNo, pageSize);
-        List<TradeOrderDO> orders = tradeOrderDOMapper.selectByBuyer(userId, reqVO.getOrderStatus(), offset, pageSize);
-        if (CollUtil.isEmpty(orders)) {
+
+        // 1. 列表索引：ZSet 分页 + 总数（pipeline，一次往返；未构建时查 DB 全量订单重建）
+        OrderCacheService.OrderIdPage idPage = orderCacheService.rangeOrderIds(userId, status, offset, pageSize);
+        if (Objects.isNull(idPage)) {
+            List<TradeOrderDO> allOrders = tradeOrderDOMapper.selectAllByBuyer(userId);
+            orderCacheService.rebuildOrderIndex(userId, allOrders);
+            idPage = orderCacheService.rangeOrderIds(userId, status, offset, pageSize);
+        }
+        List<Long> orderIds = idPage.getOrderIds();
+        long totalCount = idPage.getTotalCount();
+        if (totalCount == 0 || CollUtil.isEmpty(orderIds)) {
             return PageResult.success(Collections.emptyList(), pageNo, totalCount, pageSize);
         }
 
-        List<Long> orderIds = orders.stream().map(TradeOrderDO::getOrderId).collect(Collectors.toList());
-        Map<Long, List<OrderItemRspVO>> orderAndItemsMap = tradeOrderItemDOMapper.selectByOrderIds(orderIds).stream()
-                .collect(Collectors.groupingBy(TradeOrderItemDO::getOrderId,
-                        Collectors.mapping(this::toItemVO, Collectors.toList())));
+        // 2. 批量读详情缓存（pipeline，一次往返）
+        List<OrderCacheDTO> cachedList = orderCacheService.getOrderDetails(orderIds);
+        Map<Long, OrderDetailRspVO> detailMap = new HashMap<>(orderIds.size());
+        List<Long> missIds = new ArrayList<>();
+        for (int i = 0; i < orderIds.size(); i++) {
+            OrderCacheDTO cached = cachedList.get(i);
+            if (Objects.nonNull(cached) && Objects.equals(cached.getBuyerId(), userId)) {
+                detailMap.put(orderIds.get(i), cached.getDetail());
+            } else {
+                missIds.add(orderIds.get(i));
+            }
+        }
 
-        List<OrderListRspVO> result = orders.stream()
-                .map(order -> OrderListRspVO.builder()
-                        .orderId(order.getOrderId())
-                        .tradeNo(order.getTradeNo())
-                        .storeId(order.getStoreId())
-                        .storeName(order.getStoreName())
-                        .orderStatus(order.getOrderStatus())
-                        .itemCount(order.getItemCount())
-                        .payAmount(order.getPayAmount())
-                        .createTime(order.getCreateTime())
-                        .items(orderAndItemsMap.getOrDefault(order.getOrderId(), Collections.emptyList()))
-                        .build())
+        // 3. 未命中的批量回源 DB，并批量回填缓存（pipeline）
+        if (!missIds.isEmpty()) {
+            List<TradeOrderDO> orders = tradeOrderDOMapper.selectByOrderIds(missIds);
+            Map<Long, List<OrderItemRspVO>> itemMap = tradeOrderItemDOMapper.selectByOrderIds(missIds).stream()
+                    .collect(Collectors.groupingBy(TradeOrderItemDO::getOrderId,
+                            Collectors.mapping(this::toItemVO, Collectors.toList())));
+            List<OrderCacheDTO> toCache = new ArrayList<>(orders.size());
+            for (TradeOrderDO order : orders) {
+                if (!Objects.equals(order.getBuyerId(), userId)) {
+                    continue;
+                }
+                OrderDetailRspVO detail = buildOrderDetail(order,
+                        itemMap.getOrDefault(order.getOrderId(), Collections.emptyList()));
+                detailMap.put(order.getOrderId(), detail);
+                toCache.add(OrderCacheDTO.builder().buyerId(userId).detail(detail).build());
+            }
+            orderCacheService.cacheOrderDetails(toCache);
+        }
+
+        List<OrderListRspVO> result = orderIds.stream()
+                .map(detailMap::get)
+                .filter(Objects::nonNull)
+                .map(this::toListVO)
                 .collect(Collectors.toList());
-
         return PageResult.success(result, pageNo, totalCount, pageSize);
     }
 
     @Override
     public Result<OrderDetailRspVO> findOrderDetail(FindOrderDetailReqVO reqVO) {
         Long userId = LoginUserContextHolder.getUserId();
+        OrderDetailRspVO detail = loadOrderDetail(userId, reqVO.getOrderId());
+        if (Objects.nonNull(detail)) {
+            return Result.success(detail);
+        }
+        // 缓存和 DB 都没有：区分「不存在」和「无权」
         TradeOrderDO order = tradeOrderDOMapper.selectByOrderId(reqVO.getOrderId());
         if (Objects.isNull(order)) {
             throw new BusinessException(OrderResultCodeEnum.ORDER_NOT_EXIST);
         }
-        if (!Objects.equals(order.getBuyerId(), userId)) {
-            throw new BusinessException(OrderResultCodeEnum.ORDER_NOT_BELONG_TO_USER);
+        throw new BusinessException(OrderResultCodeEnum.ORDER_NOT_BELONG_TO_USER);
+    }
+
+    /**
+     * 优先读缓存，未命中查 DB 并回填
+     *
+     * @return null 表示订单不存在或不属于该用户
+     */
+    private OrderDetailRspVO loadOrderDetail(Long userId, Long orderId) {
+        OrderCacheDTO cached = orderCacheService.getOrderDetail(orderId);
+        if (Objects.nonNull(cached)) {
+            return Objects.equals(cached.getBuyerId(), userId) ? cached.getDetail() : null;
         }
 
+        TradeOrderDO order = tradeOrderDOMapper.selectByOrderId(orderId);
+        if (Objects.isNull(order) || !Objects.equals(order.getBuyerId(), userId)) {
+            return null;
+        }
+        OrderDetailRspVO detail = buildOrderDetail(order);
+        orderCacheService.cacheOrderDetail(OrderCacheDTO.builder().buyerId(userId).detail(detail).build());
+        return detail;
+    }
+
+    /**
+     * 从 DB 订单构建详情（单订单，查一次明细）
+     */
+    private OrderDetailRspVO buildOrderDetail(TradeOrderDO order) {
         List<OrderItemRspVO> items = tradeOrderItemDOMapper.selectByOrderId(order.getOrderId()).stream()
                 .map(this::toItemVO)
                 .collect(Collectors.toList());
+        return buildOrderDetail(order, items);
+    }
 
-        return Result.success(OrderDetailRspVO.builder()
+    /**
+     * 从 DB 订单构建详情（明细已批量查好）
+     */
+    private OrderDetailRspVO buildOrderDetail(TradeOrderDO order, List<OrderItemRspVO> items) {
+        return OrderDetailRspVO.builder()
                 .orderId(order.getOrderId())
                 .tradeNo(order.getTradeNo())
                 .orderStatus(order.getOrderStatus())
@@ -546,7 +606,24 @@ public class OrderServiceImpl implements OrderService {
                 .orderCloseTime(order.getOrderCloseTime())
                 .createTime(order.getCreateTime())
                 .items(items)
-                .build());
+                .build();
+    }
+
+    /**
+     * 订单详情 -> 列表项
+     */
+    private OrderListRspVO toListVO(OrderDetailRspVO detail) {
+        return OrderListRspVO.builder()
+                .orderId(detail.getOrderId())
+                .tradeNo(detail.getTradeNo())
+                .storeId(detail.getStoreId())
+                .storeName(detail.getStoreName())
+                .orderStatus(detail.getOrderStatus())
+                .itemCount(detail.getItemCount())
+                .payAmount(detail.getPayAmount())
+                .createTime(detail.getCreateTime())
+                .items(detail.getItems())
+                .build();
     }
 
     private OrderItemRspVO toItemVO(TradeOrderItemDO item) {

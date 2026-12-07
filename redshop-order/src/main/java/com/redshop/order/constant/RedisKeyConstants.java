@@ -42,4 +42,50 @@ public class RedisKeyConstants {
     public static String buildCheckoutSnapshotKey(Long userId, String snapshotId) {
         return CHECKOUT_SNAPSHOT_KEY_PREFIX + userId + ":" + snapshotId;
     }
+
+    // ==================== 订单查询缓存 ====================
+
+    /**
+     * 订单详情缓存：Hash，field=info 订单信息，field=status 订单状态
+     */
+    private static final String ORDER_KEY = "order:{orderId}";
+
+    /**
+     * 订单详情缓存字段：订单信息
+     */
+    public static final String ORDER_FIELD_INFO = "info";
+
+    /**
+     * 订单详情缓存字段：订单状态
+     */
+    public static final String ORDER_FIELD_STATUS = "status";
+
+    /**
+     * 用户订单列表索引：ZSet，member=orderId，score=创建时间；{status} 为 0 表示全部
+     */
+    private static final String ORDER_LIST_KEY = "order:list:{userId}:{status}";
+
+    /**
+     * 订单缓存过期时间（秒）：2 小时
+     */
+    public static final long ORDER_CACHE_EXPIRE_SECONDS = 2 * 60 * 60;
+
+    /**
+     * 构建订单详情缓存 key
+     */
+    public static String buildOrderKey(Long orderId) {
+        return ORDER_KEY.replace("{orderId}", String.valueOf(orderId));
+    }
+
+    /**
+     * 构建用户订单列表索引 key
+     *
+     * @param userId 用户 ID
+     * @param status 订单状态，0 表示全部
+     */
+    public static String buildOrderListKey(Long userId, Integer status) {
+        return ORDER_LIST_KEY
+                .replace("{userId}", String.valueOf(userId))
+                .replace("{status}", String.valueOf(status == null ? 0 : status));
+    }
 }
