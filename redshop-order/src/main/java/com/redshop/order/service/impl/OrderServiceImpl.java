@@ -8,7 +8,9 @@ import com.rednote.common.exception.BusinessException;
 import com.rednote.common.response.PageResult;
 import com.rednote.common.response.Result;
 import com.rednote.context.holder.LoginUserContextHolder;
+import com.redshop.inventory.api.dto.mq.InventoryChangeMqDTO;
 import com.redshop.inventory.api.dto.req.InventoryItemReqDTO;
+import com.redshop.order.constant.MQConstants;
 import com.redshop.order.constant.RedisKeyConstants;
 import com.redshop.order.domain.dataobject.OrderSubmitLogDO;
 import com.redshop.order.domain.dataobject.TradeOrderDO;
@@ -23,6 +25,7 @@ import com.redshop.order.enums.OrderSubmitStatusEnum;
 import com.redshop.order.model.dto.OrderSubmitMqDTO;
 import com.redshop.order.model.dto.OrderTransitionDTO;
 import com.redshop.order.model.vo.*;
+import com.redshop.order.mq.OrderInventoryMqProducer;
 import com.redshop.order.mq.OrderMqProducer;
 import com.redshop.order.rpc.InventoryRpcService;
 import com.redshop.order.rpc.LeafRpcService;
@@ -79,12 +82,15 @@ public class OrderServiceImpl implements OrderService {
     // mq
     @Resource
     private OrderMqProducer orderMqProducer;
+    @Resource
+    private OrderInventoryMqProducer orderInventoryMqProducer;
     // redis
     @Resource
     private RedisTemplate<String, Object> redisTemplate;
     // state machine
     @Resource
     private OrderStateMachineSender stateMachineSender;
+
 
     /**
      * SKU 已上架状态
@@ -238,6 +244,7 @@ public class OrderServiceImpl implements OrderService {
         log.info("结算页写入缓存，key:{}, checkoutToken: {}", redisKey, checkoutToken);
         return Result.success(checkoutRsp);
     }
+
 
     @Override
     public Result<SubmitOrderRspVO> submitOrder(SubmitOrderReqVO reqVO) {
@@ -556,17 +563,29 @@ public class OrderServiceImpl implements OrderService {
     }
 
     /**
-     * 回滚库存（下单失败补偿），失败只记日志，交由库存侧对账兜底
+     * 回滚库存（下单失败补偿）：订单尚未创建，直接发普通消息让库存服务回滚
      */
     private void rollbackInventory(String tradeNo, Long userId, Integer bizType, List<InventoryItemReqDTO> items) {
         try {
-            Result<?> rollbackResult = inventoryRpcService.rollback(tradeNo, userId, bizType, items);
-            if (Objects.isNull(rollbackResult) || !rollbackResult.isSuccess()) {
-                log.error("==> 下单失败后回滚库存失败, tradeNo: {}, message: {}",
-                        tradeNo, Objects.isNull(rollbackResult) ? "库存服务无响应" : rollbackResult.getMessage());
+            InventoryChangeMqDTO mqDTO = InventoryChangeMqDTO.builder()
+                    .tradeNo(tradeNo)
+                    .userId(userId)
+                    .operateType(bizType)
+                    .items(items)
+                    .build();
+            String tag = switch (bizType) {
+                case 3 -> MQConstants.TAG_INVENTORY_CANCELLED;
+                case 4 -> MQConstants.TAG_INVENTORY_TIME_OUT;
+                case 5 -> MQConstants.TAG_INVENTORY_REFUND;
+                default -> null;
+            };
+            if (StringUtils.isBlank(tag)) {
+                log.info("下单失败，库存补偿失败！不存在的bizType={}", bizType);
             }
+            orderInventoryMqProducer.sendInventoryChangeAsync(mqDTO, tag);
+            log.info("下单失败，库存补偿回滚消息已发送, tradeNo: {}, bizType: {}", tradeNo, bizType);
         } catch (Exception e) {
-            log.error("==> 下单失败后回滚库存异常, tradeNo: {}", tradeNo, e);
+            log.error("下单失败，库存补偿回滚消息发送异常, tradeNo: {}", tradeNo, e);
         }
     }
 

@@ -34,6 +34,33 @@ public interface MQConstants {
     String TOPIC_CLEAR_CART = "ClearCartTopic";
 
     /**
+     * Topic: 库存变更（事务消息，订单状态落库成功后投递，由库存落库消费者统一处理）
+     * <p>
+     * 与库存服务自身的预扣落库消息共用一个 topic，tag 区分操作类型。
+     */
+    String TOPIC_INVENTORY_STOCK_2_DB = "InventoryStock2DBTopic";
+
+    /**
+     * Tag: 支付成功 -> 库存确认（占用转已售）
+     */
+    String TAG_INVENTORY_PAID = "PAID";
+
+    /**
+     * Tag: 取消 -> 库存回滚（占用转可售）
+     */
+    String TAG_INVENTORY_CANCELLED = "CANCELLED";
+
+    /**
+     * Tag: 超时 -> 库存回滚（占用转可售）
+     */
+    String TAG_INVENTORY_TIME_OUT = "TIME_OUT";
+
+    /**
+     * Tag: 退款 -> 库存回滚（已售转可售）
+     */
+    String TAG_INVENTORY_REFUND = "REFUND";
+
+    /**
      * 延迟等级：RocketMQ 默认 level 16 = 30 分钟
      */
     int ORDER_CLOSE_DELAY_LEVEL = 16;

@@ -1,21 +1,22 @@
 package com.redshop.order.service;
 
 import com.rednote.common.exception.BusinessException;
-import com.rednote.common.response.Result;
+import com.redshop.inventory.api.dto.mq.InventoryChangeMqDTO;
+import com.redshop.order.constant.MQConstants;
 import com.redshop.order.domain.mapper.TradeOrderDOMapper;
 import com.redshop.order.enums.InventoryOperateTypeEnum;
-import com.redshop.order.enums.OrderCloseTypeEnum;
 import com.redshop.order.enums.OrderResultCodeEnum;
 import com.redshop.order.enums.OrderStatusEnum;
 import com.redshop.order.model.dto.OrderTransitionDTO;
-import com.redshop.order.rpc.InventoryRpcService;
+import com.redshop.order.mq.OrderInventoryMqProducer;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
-import java.util.Objects;
-
 /**
+ * 订单领域服务，被状态机监听器回调
+ * <p>
+ * 涉及库存的流转（支付 / 取消 / 超时 / 退款）发「库存变更事务消息」：本地事务负责订单状态落库，成功后消息投递给库存服务。
  *
  * @author Jason Feng
  * @since 2026-12-05 21:25
@@ -24,210 +25,122 @@ import java.util.Objects;
 @Component
 public class OrderDomainService {
 
-    // SQL
     @Resource
     private TradeOrderDOMapper tradeOrderDOMapper;
-
-    // RPC
     @Resource
-    private InventoryRpcService inventoryRpcService;
-
+    private OrderInventoryMqProducer orderInventoryMqProducer;
 
     /**
-     * 支付订单实际执行逻辑，被状态机回调
-     *
-     * @param transitionDTO 状态机上下文
+     * 支付：待付款 -> 待发货，同时通知库存确认（占用转已售）
      */
     public void payOrder(OrderTransitionDTO transitionDTO) {
-        Long orderId = transitionDTO.getOrderId();
-        String tradeNo = transitionDTO.getPayTradeNo();
-
-        try {
-            tradeOrderDOMapper.payOrder(orderId,
-                    OrderStatusEnum.CREATED.getCode(),
-                    OrderStatusEnum.PAID.getCode(),
-                    transitionDTO.getPayType(), tradeNo);
-        } catch (Exception ex) {
-            log.error("用户支付订单，订单状态流转落库失败！", ex);
-            throw ex;
-        }
-        log.info("用户支付订单，订单状态流转落库成功");
-
-        Result<?> result = inventoryRpcService.confirm(tradeNo, transitionDTO.getUserId(), transitionDTO.getItems());
-        if (Objects.isNull(result) || !result.isSuccess()) {
-            log.error("==> 订单支付状态流转后，确认库存失败, tradeNo: {}, message: {}",
-                    tradeNo, Objects.isNull(result) ? "库存服务无响应" : result.getMessage());
-            // 库存服务调用失败
-            throw new BusinessException(OrderResultCodeEnum.INVENTORY_ROLLBACK_FAIL);
-        }
+        orderInventoryMqProducer.sendInventoryChange(
+                buildInventoryChange(transitionDTO, InventoryOperateTypeEnum.CONFIRM.getCode(),
+                        OrderStatusEnum.CREATED.getCode(), OrderStatusEnum.PAID.getCode()),
+                MQConstants.TAG_INVENTORY_PAID);
+        log.info("用户支付订单，订单状态与库存变更消息已提交, orderId: {}", transitionDTO.getOrderId());
     }
 
     /**
-     * 取消订单实际执行逻辑，被状态机回调
-     *
-     * @param transitionDTO 状态机上下文
+     * 取消：待付款 -> 已取消，同时通知库存回滚（占用转可售）
      */
     public void cancelOrder(OrderTransitionDTO transitionDTO) {
-        Long orderId = transitionDTO.getOrderId();
-        try {
-            tradeOrderDOMapper.closeOrder(orderId,
-                    OrderStatusEnum.CREATED.getCode(),
-                    OrderStatusEnum.CANCELLED.getCode(),
-                    OrderCloseTypeEnum.BUYER_CANCEL.getCode());
-        } catch (Exception ex) {
-            log.error("用户取消订单，订单状态流转落库失败！", ex);
-            throw ex;
-        }
-        log.info("用户取消订单，订单状态流转落库成功");
-
-        rollbackInventory(transitionDTO, InventoryOperateTypeEnum.CANCEL_ROLLBACK);
-        log.info("用户订单取消完成, orderId: {}, reason: {}", orderId, transitionDTO.getRemark());
+        orderInventoryMqProducer.sendInventoryChange(
+                buildInventoryChange(transitionDTO, InventoryOperateTypeEnum.CANCEL_ROLLBACK.getCode(),
+                        OrderStatusEnum.CREATED.getCode(), OrderStatusEnum.CANCELLED.getCode()),
+                MQConstants.TAG_INVENTORY_CANCELLED);
+        log.info("用户取消订单，订单状态与库存变更消息已提交, orderId: {}, reason: {}",
+                transitionDTO.getOrderId(), transitionDTO.getRemark());
     }
 
     /**
-     * 超时关闭订单实际执行逻辑，被状态机回调
-     *
-     * @param transitionDTO 状态机上下文
+     * 超时：待付款 -> 已超时，同时通知库存回滚（占用转可售）
      */
     public void timeoutOrder(OrderTransitionDTO transitionDTO) {
-        Long orderId = transitionDTO.getOrderId();
-        try {
-            tradeOrderDOMapper.closeOrder(orderId,
-                    OrderStatusEnum.CREATED.getCode(),
-                    OrderStatusEnum.TIME_OUT.getCode(),
-                    OrderCloseTypeEnum.TIMEOUT.getCode());
-        } catch (Exception ex) {
-            log.error("超时关闭订单，订单状态流转落库失败！", ex);
-            throw ex;
-        }
-        log.info("超时关闭订单，订单状态流转落库成功");
-
-        rollbackInventory(transitionDTO, InventoryOperateTypeEnum.TIMEOUT_ROLLBACK);
-        log.info("超时关闭订单完成, orderId: {}", orderId);
-    }
-
-    private void rollbackInventory(OrderTransitionDTO transitionDTO, InventoryOperateTypeEnum operateTypeEnum) {
-        Result<?> result = inventoryRpcService.rollback(
-                transitionDTO.getPayTradeNo(),
-                transitionDTO.getUserId(),
-                operateTypeEnum.getCode(),
-                transitionDTO.getItems());
-
-        if (Objects.isNull(result) || !result.isSuccess()) {
-            log.error("==> 下单失败后回滚库存失败, tradeNo: {}, message: {}",
-                    transitionDTO.getTradeNo(), Objects.isNull(result) ? "库存服务无响应" : result.getMessage());
-            // 库存服务调用失败
-            throw new BusinessException(OrderResultCodeEnum.INVENTORY_ROLLBACK_FAIL);
-        }
+        orderInventoryMqProducer.sendInventoryChange(
+                buildInventoryChange(transitionDTO, InventoryOperateTypeEnum.TIMEOUT_ROLLBACK.getCode(),
+                        OrderStatusEnum.CREATED.getCode(), OrderStatusEnum.TIME_OUT.getCode()),
+                MQConstants.TAG_INVENTORY_TIME_OUT);
+        log.info("超时关闭订单，订单状态与库存变更消息已提交, orderId: {}", transitionDTO.getOrderId());
     }
 
     /**
-     * 订单发货实际执行逻辑，被状态机回调
-     *
-     * @param transitionDTO 状态机上下文
-     */
-    public void deliverOrder(OrderTransitionDTO transitionDTO) {
-        Long orderId = transitionDTO.getOrderId();
-        try {
-            tradeOrderDOMapper.casUpdateStatus(
-                    orderId,
-                    OrderStatusEnum.PAID.getCode(),
-                    OrderStatusEnum.DELIVERY.getCode());
-        } catch (Exception ex) {
-            log.error("订单发货，订单状态流转落库失败！", ex);
-            throw ex;
-        }
-        log.info("订单发货，订单状态流转落库成功");
-    }
-
-    /**
-     * 订单签收实际执行逻辑，被状态机回调
-     *
-     * @param transitionDTO 状态机上下文
-     */
-    public void signOrder(OrderTransitionDTO transitionDTO) {
-        Long orderId = transitionDTO.getOrderId();
-        try {
-            tradeOrderDOMapper.casUpdateStatus(
-                    orderId,
-                    OrderStatusEnum.DELIVERY.getCode(),
-                    OrderStatusEnum.SIGNED.getCode());
-        } catch (Exception ex) {
-            log.error("订单签收，订单状态流转落库失败！", ex);
-            throw ex;
-        }
-        log.info("订单签收，订单状态流转落库成功");
-    }
-
-    /**
-     * 订单拒收实际执行逻辑，被状态机回调
-     *
-     * @param transitionDTO 状态机上下文
-     */
-    public void refuseOrder(OrderTransitionDTO transitionDTO) {
-        Long orderId = transitionDTO.getOrderId();
-        try {
-            tradeOrderDOMapper.casUpdateStatus(
-                    orderId,
-                    OrderStatusEnum.DELIVERY.getCode(),
-                    OrderStatusEnum.REFUSED.getCode());
-        } catch (Exception ex) {
-            log.error("订单拒收，订单状态流转落库失败！", ex);
-            throw ex;
-        }
-        log.info("订单拒收，订单状态流转落库成功");
-    }
-
-    /**
-     * 订单完成实际执行逻辑，被状态机回调
-     *
-     * @param transitionDTO 状态机上下文
-     */
-    public void finishOrder(OrderTransitionDTO transitionDTO) {
-        Long orderId = transitionDTO.getOrderId();
-        try {
-            tradeOrderDOMapper.casUpdateStatus(
-                    orderId,
-                    OrderStatusEnum.DELIVERY.getCode(),
-                    OrderStatusEnum.FINISH.getCode());
-        } catch (Exception ex) {
-            log.error("订单完成，订单状态流转落库失败！", ex);
-            throw ex;
-        }
-        log.info("订单完成，订单状态流转落库成功");
-    }
-
-    /**
-     * 订单支付->退款 实际执行逻辑，被状态机回调
-     *
-     * @param transitionDTO 状态机上下文
+     * 退款（从已支付）：已支付 -> 已退费，同时通知库存退款回滚（已售转可售）
      */
     public void refundOrderFromPaid(OrderTransitionDTO transitionDTO) {
-        refund(transitionDTO, OrderStatusEnum.PAID);
+        orderInventoryMqProducer.sendInventoryChange(
+                buildInventoryChange(transitionDTO, InventoryOperateTypeEnum.REFUND_ROLLBACK.getCode(),
+                        OrderStatusEnum.PAID.getCode(), OrderStatusEnum.REFUND.getCode()),
+                MQConstants.TAG_INVENTORY_REFUND);
+        log.info("订单退款，订单状态与库存变更消息已提交, orderId: {}", transitionDTO.getOrderId());
     }
 
     /**
-     * 订单拒收->退款 实际执行逻辑，被状态机回调
-     *
-     * @param transitionDTO 状态机上下文
+     * 退款（从已拒收）：已拒收 -> 已退费，同时通知库存退款回滚（已售转可售）
      */
     public void refundOrderFromRefused(OrderTransitionDTO transitionDTO) {
-        refund(transitionDTO, OrderStatusEnum.REFUSED);
+        orderInventoryMqProducer.sendInventoryChange(
+                buildInventoryChange(transitionDTO, InventoryOperateTypeEnum.REFUND_ROLLBACK.getCode(),
+                        OrderStatusEnum.REFUSED.getCode(), OrderStatusEnum.REFUND.getCode()),
+                MQConstants.TAG_INVENTORY_REFUND);
+        log.info("订单拒收后退款，订单状态与库存变更消息已提交, orderId: {}", transitionDTO.getOrderId());
     }
 
-    private void refund(OrderTransitionDTO transitionDTO, OrderStatusEnum fromStatus) {
-        Long orderId = transitionDTO.getOrderId();
-        try {
-            tradeOrderDOMapper.casUpdateStatus(
-                    orderId,
-                    fromStatus.getCode(),
-                    OrderStatusEnum.REFUND.getCode());
-        } catch (Exception ex) {
-            log.error("订单退款，订单状态流转落库失败！", ex);
-            throw ex;
-        }
-        log.info("订单退款，订单状态流转落库成功");
+    /**
+     * 发货：待发货 -> 已发货（无库存变更）
+     */
+    public void deliverOrder(OrderTransitionDTO transitionDTO) {
+        casUpdateStatus(transitionDTO.getOrderId(), OrderStatusEnum.PAID, OrderStatusEnum.DELIVERY);
+    }
 
-        rollbackInventory(transitionDTO, InventoryOperateTypeEnum.REFUND_ROLLBACK);
+    /**
+     * 签收：已发货 -> 已签收（无库存变更）
+     */
+    public void signOrder(OrderTransitionDTO transitionDTO) {
+        casUpdateStatus(transitionDTO.getOrderId(), OrderStatusEnum.DELIVERY, OrderStatusEnum.SIGNED);
+    }
+
+    /**
+     * 拒收：已发货 -> 已拒收（无库存变更）
+     */
+    public void refuseOrder(OrderTransitionDTO transitionDTO) {
+        casUpdateStatus(transitionDTO.getOrderId(), OrderStatusEnum.DELIVERY, OrderStatusEnum.REFUSED);
+    }
+
+    /**
+     * 完成：已签收 -> 已完成（无库存变更）
+     */
+    public void finishOrder(OrderTransitionDTO transitionDTO) {
+        casUpdateStatus(transitionDTO.getOrderId(), OrderStatusEnum.SIGNED, OrderStatusEnum.FINISH);
+    }
+
+    /**
+     * 构建库存变更消息
+     */
+    private InventoryChangeMqDTO buildInventoryChange(OrderTransitionDTO transitionDTO, Integer operateType,
+                                                      Integer fromStatus, Integer toStatus) {
+        return InventoryChangeMqDTO.builder()
+                .orderId(transitionDTO.getOrderId())
+                .tradeNo(transitionDTO.getTradeNo())
+                .userId(transitionDTO.getUserId())
+                .operateType(operateType)
+                .fromStatus(fromStatus)
+                .toStatus(toStatus)
+                .payType(transitionDTO.getPayType())
+                .payTradeNo(transitionDTO.getPayTradeNo())
+                .remark(transitionDTO.getRemark())
+                .items(transitionDTO.getItems())
+                .build();
+    }
+
+    /**
+     * 只改订单状态的流转（无库存变更）
+     */
+    private void casUpdateStatus(Long orderId, OrderStatusEnum fromStatus, OrderStatusEnum toStatus) {
+        int rows = tradeOrderDOMapper.casUpdateStatus(orderId, fromStatus.getCode(), toStatus.getCode());
+        if (rows == 0) {
+            throw new BusinessException(OrderResultCodeEnum.ORDER_STATUS_ILLEGAL);
+        }
+        log.info("订单状态流转落库成功, orderId: {}, {} -> {}", orderId, fromStatus, toStatus);
     }
 }

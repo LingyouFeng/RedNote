@@ -2,15 +2,15 @@ package com.redshop.inventory.api.feign;
 
 import com.rednote.common.response.Result;
 import com.redshop.inventory.api.constant.ApiConstants;
-import com.redshop.inventory.api.dto.req.ConfirmInventoryReqDTO;
 import com.redshop.inventory.api.dto.req.PredeductInventoryReqDTO;
-import com.redshop.inventory.api.dto.req.RollbackInventoryReqDTO;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 
 /**
  * 库存服务 Feign 接口，供订单等下游服务调用
+ * <p>
+ * 只保留预扣（需要同步结果）；支付确认 / 回滚由订单服务投递库存变更消息，不再走 RPC。
  *
  * @author Jason Feng
  * @since 2026-12-02 16:10
@@ -28,22 +28,4 @@ public interface InventoryFeignApi {
      */
     @PostMapping(value = PREFIX + "/prededuct")
     Result<?> prededuct(@RequestBody PredeductInventoryReqDTO reqDTO);
-
-    /**
-     * 回滚库存（取消 / 超时 / 退款）
-     *
-     * @param reqDTO 回滚请求
-     * @return 回滚结果
-     */
-    @PostMapping(value = PREFIX + "/rollback")
-    Result<?> rollback(@RequestBody RollbackInventoryReqDTO reqDTO);
-
-    /**
-     * 确认库存（支付成功，占用转已售）
-     *
-     * @param reqDTO 确认请求
-     * @return 确认结果
-     */
-    @PostMapping(value = PREFIX + "/confirm")
-    Result<?> confirm(@RequestBody ConfirmInventoryReqDTO reqDTO);
 }

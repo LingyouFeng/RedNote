@@ -5,17 +5,16 @@ import cn.hutool.core.lang.Singleton;
 import com.rednote.common.enums.GlobalResultCodeEnum;
 import com.rednote.common.exception.BusinessException;
 import com.rednote.common.response.Result;
-import com.redshop.inventory.api.dto.req.ConfirmInventoryReqDTO;
+import com.redshop.inventory.api.dto.mq.InventoryChangeMqDTO;
 import com.redshop.inventory.api.dto.req.InventoryItemReqDTO;
 import com.redshop.inventory.api.dto.req.PredeductInventoryReqDTO;
-import com.redshop.inventory.api.dto.req.RollbackInventoryReqDTO;
+import com.redshop.inventory.biz.constant.MQConstants;
 import com.redshop.inventory.biz.constant.RedisKeyConstants;
 import com.redshop.inventory.biz.domain.dataobject.InventoryDO;
 import com.redshop.inventory.biz.domain.mapper.InventoryDOMapper;
 import com.redshop.inventory.biz.enums.InventoryOperateTypeEnum;
 import com.redshop.inventory.biz.enums.InventoryResultCodeEnum;
 import com.redshop.inventory.biz.enums.StockStatusEnum;
-import com.redshop.inventory.biz.model.dto.InventoryStock2DbMqDTO;
 import com.redshop.inventory.biz.model.vo.InventoryStockRspVO;
 import com.redshop.inventory.biz.mq.InventoryMqProducer;
 import com.redshop.inventory.biz.service.InventoryService;
@@ -187,65 +186,15 @@ public class InventoryServiceImpl implements InventoryService {
             succeeded.add(item);
         }
 
-        // Redis 扣减成功后再异步落库
-        inventoryMqProducer.sendStockChange(InventoryStock2DbMqDTO.builder()
-                .bizType(InventoryOperateTypeEnum.PREDEDUCT.getCode())
-                .bizNo(reqDTO.getTradeNo())
+        // Redis 扣减成功后再异步落库（订单服务投递的支付/取消/超时/退款也走同一个 topic，由落库消费者统一处理）
+        inventoryMqProducer.sendStockChange(InventoryChangeMqDTO.builder()
+                .tradeNo(reqDTO.getTradeNo())
+                .userId(reqDTO.getUserId())
+                .operateType(InventoryOperateTypeEnum.PREDEDUCT.getCode())
                 .items(succeeded)
-                .build());
+                .build(), MQConstants.TAG_PREDEDUCT);
 
         log.info("==> 预扣库存成功, tradeNo: {}, items: {}", reqDTO.getTradeNo(), succeeded.size());
-        return Result.success();
-    }
-
-    @Override
-    public Result<?> rollback(RollbackInventoryReqDTO reqDTO) {
-        if (Objects.isNull(reqDTO) || CollUtil.isEmpty(reqDTO.getItems())) {
-            return Result.fail(GlobalResultCodeEnum.PARAM_ERROR, "商品不能为空");
-        }
-        // 操作类型只允许 取消/超时/退款
-        Integer bizType = reqDTO.getBizType();
-        if (!InventoryOperateTypeEnum.CANCEL_ROLLBACK.getCode().equals(bizType)
-                && !InventoryOperateTypeEnum.TIMEOUT_ROLLBACK.getCode().equals(bizType)
-                && !InventoryOperateTypeEnum.REFUND_ROLLBACK.getCode().equals(bizType)) {
-            return Result.fail(GlobalResultCodeEnum.PARAM_ERROR, "非法的回滚类型");
-        }
-
-        int startBucket = startBucket(reqDTO.getUserId());
-        for (InventoryItemReqDTO item : reqDTO.getItems()) {
-            boolean restored = restoreOne(item.getSkuId(), startBucket, item.getQuantity());
-            if (!restored) {
-                // Redis 未预热（可能已过期/被清），库存本来就不可售，只记日志，DB 账本仍要回滚
-                log.warn("==> 回滚时 Redis 分桶不存在，跳过 Redis 归还, tradeNo: {}, skuId: {}",
-                        reqDTO.getTradeNo(), item.getSkuId());
-            }
-        }
-
-        inventoryMqProducer.sendStockChange(InventoryStock2DbMqDTO.builder()
-                .bizType(bizType)
-                .bizNo(reqDTO.getTradeNo())
-                .items(reqDTO.getItems())
-                .build());
-
-        log.info("==> 库存回滚成功, tradeNo: {}, bizType: {}, items: {}",
-                reqDTO.getTradeNo(), bizType, reqDTO.getItems().size());
-        return Result.success();
-    }
-
-    @Override
-    public Result<?> confirm(ConfirmInventoryReqDTO reqDTO) {
-        if (Objects.isNull(reqDTO) || CollUtil.isEmpty(reqDTO.getItems())) {
-            return Result.fail(GlobalResultCodeEnum.PARAM_ERROR, "商品不能为空");
-        }
-
-        // 支付确认只改 DB 账本（占用 -> 已售），Redis 可售库存已经在预扣时扣掉了
-        inventoryMqProducer.sendStockChange(InventoryStock2DbMqDTO.builder()
-                .bizType(InventoryOperateTypeEnum.CONFIRM.getCode())
-                .bizNo(reqDTO.getTradeNo())
-                .items(reqDTO.getItems())
-                .build());
-
-        log.info("==> 库存确认（支付成功）, tradeNo: {}, items: {}", reqDTO.getTradeNo(), reqDTO.getItems().size());
         return Result.success();
     }
 
@@ -268,7 +217,7 @@ public class InventoryServiceImpl implements InventoryService {
     }
 
     /**
-     * 归还单个 SKU 的分桶库存（还回起始桶）
+     * 归还单个 SKU 的分桶库存（仅用于预扣批量失败时的本地补偿）
      */
     private boolean restoreOne(Long skuId, int startBucket, Integer quantity) {
         String key = RedisKeyConstants.buildInventorySkuBucketKey(skuId);
