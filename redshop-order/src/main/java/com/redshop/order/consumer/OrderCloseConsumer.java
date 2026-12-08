@@ -6,6 +6,7 @@ import com.redshop.order.constant.MQConstants;
 import com.redshop.order.domain.dataobject.TradeOrderDO;
 import com.redshop.order.domain.mapper.TradeOrderDOMapper;
 import com.redshop.order.enums.OrderEventEnum;
+import com.redshop.order.enums.OrderStatusEnum;
 import com.redshop.order.model.dto.OrderCloseMqDTO;
 import com.redshop.order.model.dto.OrderTransitionDTO;
 import com.redshop.order.statemachine.OrderStateMachineSender;
@@ -69,7 +70,11 @@ public class OrderCloseConsumer implements RocketMQListener<String> {
                         .items(mqDTO.getItems())
                         .remark("超时未支付，系统自动关闭")
                         .build();
-                stateMachineSender.sendEvent(String.valueOf(order.getOrderId()), OrderEventEnum.TIMEOUT, payload);
+                boolean accepted = stateMachineSender.sendEvent(order.getOrderId(),
+                        OrderStatusEnum.fromCode(order.getOrderStatus()), OrderEventEnum.TIMEOUT, payload);
+                if (accepted) {
+                    closedOrderIds.add(order.getOrderId());
+                }
 
             } catch (Exception e) {
                 // 并发下可能已被支付 / 取消，状态机或 CAS 会拒绝，跳过即可

@@ -391,34 +391,37 @@ public class OrderServiceImpl implements OrderService {
         Long userId = LoginUserContextHolder.getUserId();
         Long orderId = reqVO.getOrderId();
 
-        TradeOrderDO order = tradeOrderDOMapper.selectByOrderId(orderId);
-        if (Objects.isNull(order)) {
-            throw new BusinessException(OrderResultCodeEnum.ORDER_NOT_EXIST);
-        }
-        if (!Objects.equals(order.getBuyerId(), userId)) {
+        // 1. 优先读缓存，未命中回源 DB 并回填
+        OrderDetailRspVO detail = loadOrderDetail(userId, orderId);
+        if (Objects.isNull(detail)) {
+            TradeOrderDO order = tradeOrderDOMapper.selectByOrderId(orderId);
+            if (Objects.isNull(order)) {
+                throw new BusinessException(OrderResultCodeEnum.ORDER_NOT_EXIST);
+            }
             throw new BusinessException(OrderResultCodeEnum.ORDER_NOT_BELONG_TO_USER);
         }
-        // 幂等：已支付直接返回成功
-        if (Objects.equals(OrderStatusEnum.PAID.getCode(), order.getOrderStatus())) {
+        // 2. 幂等：已支付直接返回成功
+        if (Objects.equals(OrderStatusEnum.PAID.getCode(), detail.getOrderStatus())) {
             log.info("==> 订单已支付，按幂等处理, orderId: {}", orderId);
             return Result.success();
         }
-        if (Objects.nonNull(order.getOrderCloseTime())
-                && LocalDateTime.now().isAfter(order.getOrderCloseTime())) {
+        // 3. 超时校验
+        if (Objects.nonNull(detail.getOrderCloseTime())
+                && LocalDateTime.now().isAfter(detail.getOrderCloseTime())) {
             throw new BusinessException(OrderResultCodeEnum.ORDER_EXPIRED);
         }
-        List<TradeOrderItemDO> tradeOrderItemDOS = tradeOrderItemDOMapper.selectByOrderId(orderId);
-        List<InventoryItemReqDTO> items = tradeOrderItemDOS.stream().map(
-                itemDO -> InventoryItemReqDTO.builder()
-                        .skuId(itemDO.getSkuId())
-                        .quantity(itemDO.getQuantity())
-                        .build()).toList();
 
-        // 给状态机发送事件
+        List<InventoryItemReqDTO> items = detail.getItems().stream()
+                .map(item -> InventoryItemReqDTO.builder()
+                        .skuId(item.getSkuId())
+                        .quantity(item.getQuantity())
+                        .build())
+                .toList();
+
         String payTradeNo = "PAY" + orderId + System.currentTimeMillis();
         OrderTransitionDTO payload = OrderTransitionDTO.builder()
                 .userId(userId)
-                .tradeNo(order.getTradeNo())
+                .tradeNo(detail.getTradeNo())
                 .orderId(orderId)
                 .items(items)
                 .payType(Objects.isNull(reqVO.getPayType()) ? 1 : reqVO.getPayType())
@@ -426,7 +429,20 @@ public class OrderServiceImpl implements OrderService {
                 .operatorId(userId)
                 .build();
 
-        stateMachineSender.sendEvent(String.valueOf(orderId), OrderEventEnum.PAY, payload);
+        boolean accepted = stateMachineSender.sendEvent(orderId,
+                OrderStatusEnum.fromCode(detail.getOrderStatus()), OrderEventEnum.PAY, payload);
+        if (!accepted) {
+            // 缓存状态可能过期，回源 DB 重建后重试一次
+            TradeOrderDO order = tradeOrderDOMapper.selectByOrderId(orderId);
+            if (Objects.isNull(order)) {
+                throw new BusinessException(OrderResultCodeEnum.ORDER_NOT_EXIST);
+            }
+            accepted = stateMachineSender.sendEvent(orderId,
+                    OrderStatusEnum.fromCode(order.getOrderStatus()), OrderEventEnum.PAY, payload);
+            if (!accepted) {
+                throw new BusinessException(OrderResultCodeEnum.ORDER_STATUS_ILLEGAL);
+            }
+        }
         log.info("==> 订单支付成功, userId: {}, orderId: {}, payTradeNo: {}", userId, orderId, payTradeNo);
         return Result.success();
     }
@@ -436,38 +452,52 @@ public class OrderServiceImpl implements OrderService {
         Long userId = LoginUserContextHolder.getUserId();
         Long orderId = reqVO.getOrderId();
 
-        TradeOrderDO order = tradeOrderDOMapper.selectByOrderId(orderId);
-        if (Objects.isNull(order)) {
-            throw new BusinessException(OrderResultCodeEnum.ORDER_NOT_EXIST);
-        }
-        if (!Objects.equals(order.getBuyerId(), userId)) {
+        // 1. 优先读缓存，未命中回源 DB 并回填
+        OrderDetailRspVO detail = loadOrderDetail(userId, orderId);
+        if (Objects.isNull(detail)) {
+            TradeOrderDO order = tradeOrderDOMapper.selectByOrderId(orderId);
+            if (Objects.isNull(order)) {
+                throw new BusinessException(OrderResultCodeEnum.ORDER_NOT_EXIST);
+            }
             throw new BusinessException(OrderResultCodeEnum.ORDER_NOT_BELONG_TO_USER);
         }
-        // 幂等：已取消/已超时直接返回成功
-        if (Objects.equals(OrderStatusEnum.CANCELLED.getCode(), order.getOrderStatus())
-                || Objects.equals(OrderStatusEnum.TIME_OUT.getCode(), order.getOrderStatus())) {
+        // 2. 幂等：已取消/已超时直接返回成功
+        if (Objects.equals(OrderStatusEnum.CANCELLED.getCode(), detail.getOrderStatus())
+                || Objects.equals(OrderStatusEnum.TIME_OUT.getCode(), detail.getOrderStatus())) {
             log.info("==> 订单已关闭，按幂等处理, orderId: {}", orderId);
             return Result.success();
         }
 
-        List<TradeOrderItemDO> tradeOrderItemDOS = tradeOrderItemDOMapper.selectByOrderId(orderId);
-        List<InventoryItemReqDTO> items = tradeOrderItemDOS.stream().map(
-                itemDO -> InventoryItemReqDTO.builder()
-                        .skuId(itemDO.getSkuId())
-                        .quantity(itemDO.getQuantity())
-                        .build()).toList();
+        List<InventoryItemReqDTO> items = detail.getItems().stream()
+                .map(item -> InventoryItemReqDTO.builder()
+                        .skuId(item.getSkuId())
+                        .quantity(item.getQuantity())
+                        .build())
+                .toList();
 
-        // 业务层只负责发事件：关单 + 库存回滚由状态机 + OrderCancelAction 完成
         OrderTransitionDTO payload = OrderTransitionDTO.builder()
                 .userId(userId)
-                .tradeNo(order.getTradeNo())
+                .tradeNo(detail.getTradeNo())
                 .orderId(orderId)
                 .operatorId(userId)
                 .items(items)
                 .remark(reqVO.getReason())
                 .build();
 
-        stateMachineSender.sendEvent(String.valueOf(orderId), OrderEventEnum.CANCEL, payload);
+        boolean accepted = stateMachineSender.sendEvent(orderId,
+                OrderStatusEnum.fromCode(detail.getOrderStatus()), OrderEventEnum.CANCEL, payload);
+        if (!accepted) {
+            // 缓存状态可能过期，回源 DB 重建后重试一次
+            TradeOrderDO order = tradeOrderDOMapper.selectByOrderId(orderId);
+            if (Objects.isNull(order)) {
+                throw new BusinessException(OrderResultCodeEnum.ORDER_NOT_EXIST);
+            }
+            accepted = stateMachineSender.sendEvent(orderId,
+                    OrderStatusEnum.fromCode(order.getOrderStatus()), OrderEventEnum.CANCEL, payload);
+            if (!accepted) {
+                throw new BusinessException(OrderResultCodeEnum.ORDER_STATUS_ILLEGAL);
+            }
+        }
         log.info("==> 订单取消成功, userId: {}, orderId: {}, reason: {}", userId, orderId, reqVO.getReason());
         return Result.success();
     }

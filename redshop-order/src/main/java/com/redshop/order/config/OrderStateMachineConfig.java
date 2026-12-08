@@ -4,7 +4,7 @@ import com.redshop.order.enums.OrderEventEnum;
 import com.redshop.order.enums.OrderStatusEnum;
 import com.redshop.order.statemachine.OrderStateMachineListener;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.statemachine.config.EnableStateMachine;
+import org.springframework.statemachine.config.EnableStateMachineFactory;
 import org.springframework.statemachine.config.EnumStateMachineConfigurerAdapter;
 import org.springframework.statemachine.config.builders.StateMachineStateConfigurer;
 import org.springframework.statemachine.config.builders.StateMachineTransitionConfigurer;
@@ -36,7 +36,7 @@ import java.util.EnumSet;
  * @since 2026-12-04 15:30
  */
 @Configuration
-@EnableStateMachine(name = "orderStateMachine")
+@EnableStateMachineFactory
 public class OrderStateMachineConfig extends EnumStateMachineConfigurerAdapter<OrderStatusEnum, OrderEventEnum> {
 
     @Override
