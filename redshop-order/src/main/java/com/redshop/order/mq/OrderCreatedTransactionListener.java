@@ -1,7 +1,9 @@
 package com.redshop.order.mq;
 
 import com.alibaba.fastjson.JSON;
+import com.redshop.order.domain.dataobject.TradeOrderDO;
 import com.redshop.order.model.dto.OrderSubmitMqDTO;
+import com.redshop.order.service.OrderCacheService;
 import com.redshop.order.service.OrderCreator;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
@@ -14,6 +16,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -34,6 +37,9 @@ public class OrderCreatedTransactionListener implements RocketMQLocalTransaction
     private OrderCreator orderCreator;
 
     @Resource
+    private OrderCacheService orderCacheService;
+
+    @Resource
     private TransactionTemplate transactionTemplate;
 
     @Override
@@ -45,13 +51,21 @@ public class OrderCreatedTransactionListener implements RocketMQLocalTransaction
         }
 
         try {
-            transactionTemplate.executeWithoutResult(status -> orderCreator.create(mqDTO));
+            List<TradeOrderDO> created = transactionTemplate.execute(status -> orderCreator.create(mqDTO));
+            // 事务已提交，增量刷新列表索引，保证新订单立刻可见
+            orderCacheService.cacheCreatedOrders(mqDTO.getUserId(), created);
             return RocketMQLocalTransactionState.COMMIT;
         } catch (DuplicateKeyException e) {
             // 订单已存在说明上次已建成功：必须 COMMIT，否则事件永远发不出去
-            boolean exists = orderCreator.exists(mqDTO.getTradeNo());
-            log.warn("==> 【订单创建事务消息】重复建单, tradeNo: {}, 订单已存在: {}", mqDTO.getTradeNo(), exists);
-            return exists ? RocketMQLocalTransactionState.COMMIT : RocketMQLocalTransactionState.ROLLBACK;
+            List<TradeOrderDO> existed = orderCreator.findByTradeNo(mqDTO.getTradeNo());
+            if (existed.isEmpty()) {
+                log.warn("==> 【订单创建事务消息】重复建单但查不到订单，回滚, tradeNo: {}", mqDTO.getTradeNo());
+                return RocketMQLocalTransactionState.ROLLBACK;
+            }
+            orderCacheService.cacheCreatedOrders(mqDTO.getUserId(), existed);
+            log.warn("==> 【订单创建事务消息】重复建单，按已存在处理, tradeNo: {}, 订单数: {}",
+                    mqDTO.getTradeNo(), existed.size());
+            return RocketMQLocalTransactionState.COMMIT;
         } catch (Exception e) {
             log.error("==> 【订单创建事务消息】建单失败，回滚, tradeNo: {}", mqDTO.getTradeNo(), e);
             return RocketMQLocalTransactionState.ROLLBACK;

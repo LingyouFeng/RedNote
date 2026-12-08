@@ -217,37 +217,126 @@ public class OrderCacheService {
     }
 
     /**
-     * 从 DB 重建用户订单索引（pipeline：全部 ZADD + 各状态 ZADD + EXPIRE）
+     * 从 DB 重建用户订单索引
+     * <p>
+     * all 索引缺失时全量重建（all + 各状态）；all 在但当前状态索引缺失时只补建该状态，
+     * 避免“状态 ZSet 过期 → 每次都回源 DB”的缓存穿透。
+     *
+     * @param userId 用户
+     * @param orders 用户全部订单（selectAllByBuyer）
+     * @param status 本次查询的状态，0 表示全部
      */
-    public void rebuildOrderIndex(Long userId, List<TradeOrderDO> orders) {
-        String allKey = RedisKeyConstants.buildOrderListKey(userId, 0);
-        if (redisTemplate.hasKey(allKey)) {
-            return;
-        }
+    public void rebuildOrderIndex(Long userId, List<TradeOrderDO> orders, Integer status) {
         if (Objects.isNull(orders) || orders.isEmpty()) {
             return;
         }
+        String allKey = RedisKeyConstants.buildOrderListKey(userId, 0);
+        boolean allExists = Boolean.TRUE.equals(redisTemplate.hasKey(allKey));
+
+        boolean queryAll = Objects.isNull(status) || Objects.equals(0, status);
+        String statusKey = queryAll ? null : RedisKeyConstants.buildOrderListKey(userId, status);
+        boolean statusExists = Objects.nonNull(statusKey) && Boolean.TRUE.equals(redisTemplate.hasKey(statusKey));
+        if (allExists && (queryAll || statusExists)) {
+            return;
+        }
+
+        List<TradeOrderDO> statusOrders = queryAll ? orders
+                : orders.stream().filter(order -> Objects.equals(order.getOrderStatus(), status)).toList();
+
+        redisTemplate.executePipelined(new SessionCallback<Object>() {
+            @Override
+            @SuppressWarnings({"unchecked", "rawtypes"})
+            public <K, V> Object execute(RedisOperations<K, V> operations) {
+                RedisOperations<String, Object> ops = (RedisOperations) operations;
+                // all 索引缺失：全量重建（all + 各状态）
+                if (!allExists) {
+                    for (TradeOrderDO order : orders) {
+                        long score = score(order);
+                        ops.opsForZSet().add(allKey, order.getOrderId(), score);
+                        ops.opsForZSet().add(RedisKeyConstants.buildOrderListKey(userId, order.getOrderStatus()),
+                                order.getOrderId(), score);
+                    }
+                    ops.expire(allKey, RedisKeyConstants.ORDER_CACHE_EXPIRE_SECONDS, TimeUnit.SECONDS);
+                    orders.stream().map(TradeOrderDO::getOrderStatus).filter(Objects::nonNull).distinct()
+                            .forEach(orderStatus -> ops.expire(
+                                    RedisKeyConstants.buildOrderListKey(userId, orderStatus),
+                                    RedisKeyConstants.ORDER_CACHE_EXPIRE_SECONDS, TimeUnit.SECONDS));
+                }
+                // all 在、当前状态索引缺失：只补建这个状态
+                if (Objects.nonNull(statusKey) && !statusExists && !statusOrders.isEmpty()) {
+                    for (TradeOrderDO order : statusOrders) {
+                        ops.opsForZSet().add(statusKey, order.getOrderId(), score(order));
+                    }
+                    ops.expire(statusKey, RedisKeyConstants.ORDER_CACHE_EXPIRE_SECONDS, TimeUnit.SECONDS);
+                }
+                return null;
+            }
+        });
+        log.info("==> 订单列表索引重建完成, userId: {}, status: {}, 订单数: {}", userId, status, orders.size());
+    }
+
+    /**
+     * 订单创建后增量刷新列表索引
+     * <p>
+     * 1. 清掉「该状态无订单」的负缓存，保证新订单立即可见；
+     * 2. 只有 all 索引已存在时才增量写 ZSet——否则只写一条会导致列表不完整，
+     * 交给下次查询从 DB 全量重建。
+     */
+    public void cacheCreatedOrders(Long userId, List<TradeOrderDO> orders) {
+        if (Objects.isNull(userId) || Objects.isNull(orders) || orders.isEmpty()) {
+            return;
+        }
+
+        List<String> emptyKeys = new ArrayList<>();
+        emptyKeys.add(RedisKeyConstants.buildOrderListEmptyKey(userId, 0));
+        for (TradeOrderDO order : orders) {
+            emptyKeys.add(RedisKeyConstants.buildOrderListEmptyKey(userId, order.getOrderStatus()));
+        }
+        redisTemplate.delete(emptyKeys);
+
+        String allKey = RedisKeyConstants.buildOrderListKey(userId, 0);
+        if (!Boolean.TRUE.equals(redisTemplate.hasKey(allKey))) {
+            return;
+        }
+
         redisTemplate.executePipelined(new SessionCallback<Object>() {
             @Override
             @SuppressWarnings({"unchecked", "rawtypes"})
             public <K, V> Object execute(RedisOperations<K, V> operations) {
                 RedisOperations<String, Object> ops = (RedisOperations) operations;
                 for (TradeOrderDO order : orders) {
-                    long score = Objects.isNull(order.getCreateTime())
-                            ? System.currentTimeMillis()
-                            : order.getCreateTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+                    long score = score(order);
                     ops.opsForZSet().add(allKey, order.getOrderId(), score);
-                    ops.opsForZSet().add(RedisKeyConstants.buildOrderListKey(userId, order.getOrderStatus()),
-                            order.getOrderId(), score);
+                    String statusKey = RedisKeyConstants.buildOrderListKey(userId, order.getOrderStatus());
+                    ops.opsForZSet().add(statusKey, order.getOrderId(), score);
+                    ops.expire(statusKey, RedisKeyConstants.ORDER_CACHE_EXPIRE_SECONDS, TimeUnit.SECONDS);
                 }
                 ops.expire(allKey, RedisKeyConstants.ORDER_CACHE_EXPIRE_SECONDS, TimeUnit.SECONDS);
-                orders.stream().map(TradeOrderDO::getOrderStatus).filter(Objects::nonNull).distinct()
-                        .forEach(status -> ops.expire(RedisKeyConstants.buildOrderListKey(userId, status),
-                                RedisKeyConstants.ORDER_CACHE_EXPIRE_SECONDS, TimeUnit.SECONDS));
                 return null;
             }
         });
-        log.info("==> 订单列表索引重建完成, userId: {}, 订单数: {}", userId, orders.size());
+        log.info("==> 新订单已写入列表索引, userId: {}, 订单数: {}", userId, orders.size());
+    }
+
+    /**
+     * 是否已标记「该状态无订单」
+     */
+    public boolean isOrderListEmpty(Long userId, Integer status) {
+        return Boolean.TRUE.equals(redisTemplate.hasKey(RedisKeyConstants.buildOrderListEmptyKey(userId, status)));
+    }
+
+    /**
+     * 标记「该状态无订单」，短 TTL 防止缓存穿透
+     */
+    public void markOrderListEmpty(Long userId, Integer status) {
+        redisTemplate.opsForValue().set(RedisKeyConstants.buildOrderListEmptyKey(userId, status), "1",
+                RedisKeyConstants.ORDER_LIST_EMPTY_EXPIRE_SECONDS, TimeUnit.SECONDS);
+    }
+
+    private long score(TradeOrderDO order) {
+        return Objects.isNull(order.getCreateTime())
+                ? System.currentTimeMillis()
+                : order.getCreateTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
     }
 
     /**

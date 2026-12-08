@@ -515,9 +515,18 @@ public class OrderServiceImpl implements OrderService {
         // 1. 列表索引：ZSet 分页 + 总数（pipeline，一次往返；未构建时查 DB 全量订单重建）
         OrderCacheService.OrderIdPage idPage = orderCacheService.rangeOrderIds(userId, status, offset, pageSize);
         if (Objects.isNull(idPage)) {
+            // 负缓存命中：该状态确实没有订单，直接返回，避免每次回源 DB（缓存穿透）
+            if (orderCacheService.isOrderListEmpty(userId, status)) {
+                return PageResult.success(Collections.emptyList(), pageNo, 0L, pageSize);
+            }
             List<TradeOrderDO> allOrders = tradeOrderDOMapper.selectAllByBuyer(userId);
-            orderCacheService.rebuildOrderIndex(userId, allOrders);
+            orderCacheService.rebuildOrderIndex(userId, allOrders, status);
             idPage = orderCacheService.rangeOrderIds(userId, status, offset, pageSize);
+        }
+        // 重建后仍为空：说明该状态下确实没有订单，打空标记，30 秒内不再回源
+        if (Objects.isNull(idPage)) {
+            orderCacheService.markOrderListEmpty(userId, status);
+            return PageResult.success(Collections.emptyList(), pageNo, 0L, pageSize);
         }
         List<Long> orderIds = idPage.getOrderIds();
         long totalCount = idPage.getTotalCount();

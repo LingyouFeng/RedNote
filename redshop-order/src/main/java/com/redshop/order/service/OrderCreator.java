@@ -53,8 +53,10 @@ public class OrderCreator {
 
     /**
      * 按店铺拆单并落库，调用方负责事务
+     *
+     * @return 本次创建的订单（供事务提交后刷新缓存）
      */
-    public void create(OrderSubmitMqDTO mqDTO) {
+    public List<TradeOrderDO> create(OrderSubmitMqDTO mqDTO) {
         Map<Long, List<OrderSubmitMqDTO.OrderItem>> storeAndItemsMap = mqDTO.getItems().stream()
                 .collect(Collectors.groupingBy(OrderSubmitMqDTO.OrderItem::getStoreId,
                         LinkedHashMap::new, Collectors.toList()));
@@ -118,6 +120,14 @@ public class OrderCreator {
         orderSubmitLogDOMapper.updateStatus(mqDTO.getTradeNo(), OrderSubmitStatusEnum.SUCCESS.getCode(), "");
         log.info("## 拆单完成, tradeNo: {}, 店铺数: {}, 订单号: {}", mqDTO.getTradeNo(), orders.size(),
                 orders.stream().map(TradeOrderDO::getOrderId).collect(Collectors.toList()));
+        return orders;
+    }
+
+    /**
+     * 按父单号查询订单（事务重试 / 缓存补偿用）
+     */
+    public List<TradeOrderDO> findByTradeNo(String tradeNo) {
+        return tradeOrderDOMapper.selectByTradeNo(tradeNo);
     }
 
     /**
