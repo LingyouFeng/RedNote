@@ -25,7 +25,7 @@ import java.util.List;
  */
 @Slf4j
 @RestController
-@RequestMapping("/store")
+@RequestMapping("/store/api/v1")
 public class StoreController {
 
     @Resource

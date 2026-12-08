@@ -20,7 +20,7 @@ import org.springframework.web.bind.annotation.*;
  */
 @Slf4j
 @RestController
-@RequestMapping("/cart")
+@RequestMapping("/cart/api/v1")
 public class CartController {
 
     @Resource
@@ -78,7 +78,7 @@ public class CartController {
      * 修改购物车商品的规格（同 SPU 内换 SKU）
      * <p>
      * 弹规格页的数据（规格维度 / 可选值 / 全部 SKU）由商品服务提供：
-     * GET /product/sku/spec?skuId=xxx
+     * GET /product/api/v1/sku/spec?skuId=xxx
      */
     @PostMapping(value = "/attr/update")
     public Result<?> updateCartSku(@RequestBody @Valid UpdateCartSkuReqVO reqVO) {

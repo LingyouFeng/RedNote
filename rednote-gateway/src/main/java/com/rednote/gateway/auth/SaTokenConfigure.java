@@ -42,13 +42,13 @@ public class SaTokenConfigure {
                             .notMatch("/comment/comment/child/list") // 查询评论分页数据
                             .notMatch("/user/user/profile") // 查询评论分页数据
                             .notMatch("/search/search/note") // 笔记搜索
-                            .notMatch("/product/product/categories/top") // 商品-查询顶层分类
-                            .notMatch("/product/product/categories/children/**") // 商品-查询子级分类（路径带 id）
-                            .notMatch("/product/product/recommend/list") // 商品-查询商品推荐列表
-                            .notMatch("/product/product/detail") // 商品-查询商品详情
-                            .notMatch("/product/product/sku/spec") // 商品-查询 SKU 规格矩阵（详情页/购物车弹规格页）
-                            .notMatch("/store/store/detail") // 商家-查询商家信息
-                            .notMatch("/store/store/product/list") // 商家-分页查询商家商品
+                            .notMatch("/product/api/v1/categories/top") // 商品-查询顶层分类
+                            .notMatch("/product/api/v1/categories/children/**") // 商品-查询子级分类（路径带 id）
+                            .notMatch("/product/api/v1/recommend/list") // 商品-查询商品推荐列表
+                            .notMatch("/product/api/v1/detail") // 商品-查询商品详情
+                            .notMatch("/product/api/v1/sku/spec") // 商品-查询 SKU 规格矩阵（详情页/购物车弹规格页）
+                            .notMatch("/store/api/v1/detail") // 商家-查询商家信息
+                            .notMatch("/store/api/v1/product/list") // 商家-分页查询商家商品
                             .notMatch("/inventory/api/v1/query") // 库存-查询库存状态
                             .check(r -> StpUtil.checkLogin()) // 校验是否登录
                     ;

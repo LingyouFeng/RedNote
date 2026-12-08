@@ -29,9 +29,14 @@ public interface MQConstants {
     String CONSUMER_GROUP_ORDER_CLOSE = "redshop_group_" + TOPIC_ORDER_CLOSE;
 
     /**
-     * Topic: 下单成功后清理购物车（由购物车服务消费）
+     * Topic: 订单创建事件（事务消息，本地事务=建单；购物车、关单等下游按消费组订阅）
      */
-    String TOPIC_CLEAR_CART = "ClearCartTopic";
+    String TOPIC_ORDER_CREATED = "OrderCreatedTopic";
+
+    /**
+     * 消费组：订单创建后注册超时关单
+     */
+    String CONSUMER_GROUP_ORDER_CREATED_CLOSE = "redshop_group_order_created_close";
 
     /**
      * Topic: 库存变更（事务消息，订单状态落库成功后投递，由库存落库消费者统一处理）

@@ -30,12 +30,12 @@ public interface MQConstants {
     String CONSUMER_GROUP_DLQ_CART_2_DB = MQConstants.CONSUMER_GROUP_CART_2_DB + "_dlq";
 
     /**
-     * Topic: 下单成功后清理已购商品（订单服务投递）
+     * Topic: 订单创建事件（订单服务投递，购物车消费组负责清理已购商品）
      */
-    String TOPIC_CLEAR_CART = "ClearCartTopic";
+    String TOPIC_ORDER_CREATED = "OrderCreatedTopic";
 
     /**
-     * 消费组：清理已购商品
+     * 消费组：订单创建后清理购物车
      */
-    String CONSUMER_GROUP_CLEAR_CART = "redshop_group_" + TOPIC_CLEAR_CART;
+    String CONSUMER_GROUP_ORDER_CREATED_CART = "redshop_group_order_created_cart";
 }

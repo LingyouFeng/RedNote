@@ -21,7 +21,7 @@ import java.util.List;
 @FeignClient(name = ApiConstants.SERVICE_NAME)
 public interface ProductFeignApi {
 
-    String PREFIX = "/product";
+    String PREFIX = "/product/api/v1";
 
     /**
      * 分页查询某个商家店铺下的商品

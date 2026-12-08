@@ -29,7 +29,7 @@ import java.util.List;
  */
 @Slf4j
 @RestController
-@RequestMapping("/product")
+@RequestMapping("/product/api/v1")
 public class ProductController {
 
     @Resource
